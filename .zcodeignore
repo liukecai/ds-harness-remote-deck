@@ -8,6 +8,7 @@ packages/plugin/dist/*
 .turbo/
 .local/
 .vite/
+.tmp/
 __pycache__/
 *.pyc
 .pytest_cache/
