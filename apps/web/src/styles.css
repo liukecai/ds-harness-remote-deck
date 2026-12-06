@@ -801,9 +801,23 @@ a:hover { text-decoration: underline; }
   .deck { display: flex; flex-direction: column; height: 100%; }
   .rail { display: none; }
   .explorer { display: none; }
-  .explorer--open { left: 0; width: 100vw; }
+  /* Phones swap the transcript for the session sheet above the bottom nav, so
+     the nav stays reachable. Restoring `display` here undoes the hide rule
+     above; the 940px block's fixed drawer layout is reset to a flex child. */
+  .explorer--open {
+    display: flex;
+    position: static;
+    flex: 1;
+    width: auto;
+    min-height: 0;
+    border-right: 0;
+    box-shadow: none;
+    animation: none;
+  }
+  .explorer--open + .main { display: none; }
   .main { flex: 1; min-height: 0; }
   .mobile-only { display: inline-flex; }
+  .explorer__close { width: 40px; height: 40px; }
   .bottom-nav {
     display: flex;
     align-items: stretch;

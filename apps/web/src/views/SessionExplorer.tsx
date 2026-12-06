@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useDeck, useEngine } from '../store'
 import { Button, Chip, IconButton, Spinner, StatusDot } from '../ui/primitives'
-import { IconChevron, IconPin, IconPlus, IconRefresh, IconSearch, IconSessions } from '../ui/icons'
+import { IconChevron, IconPin, IconPlus, IconRefresh, IconSearch, IconSessions, IconX } from '../ui/icons'
 import { relativeTime } from '../lib/engine'
 import type { RemoteSession, WorkspaceView } from '../lib/types'
 
@@ -40,7 +40,18 @@ export function SessionExplorer({ onPick }: { onPick?: () => void }) {
       <div className="explorer__head">
         <div className="explorer__title-row">
           <span className="explorer__title">Session Explorer</span>
-          <IconButton label="刷新目录" onClick={() => void engine.resync()}><IconRefresh size={15} /></IconButton>
+          <div className="row" style={{ gap: 4 }}>
+            <IconButton label="刷新目录" onClick={() => void engine.resync()}><IconRefresh size={15} /></IconButton>
+            {/* On phones the explorer replaces the transcript; keep a direct way
+                back to the conversation without opening a (possibly blank) session. */}
+            <IconButton
+              label="返回对话"
+              className="mobile-only explorer__close"
+              onClick={() => { engine.openExplorer(false); engine.setMobileTab('chat') }}
+            >
+              <IconX size={17} />
+            </IconButton>
+          </div>
         </div>
         <div className="explorer__host">
           <StatusDot tone={state.connection === undefined ? 'warn' : 'ok'} pulse={state.connection !== undefined} />
