@@ -43,9 +43,11 @@ const ARTIFACT_DIRECTORIES = [
   'packages/app-core/src/generated',
   'apps/server/data',
 ];
+// Fork deviation: this fork hosts the Deck browser console in `apps/web`
+// (see apps/web/README.md), so unlike upstream that one directory is in scope.
+// Everything else listed here remains out of scope.
 const FORBIDDEN_SCOPE_DIRECTORIES = [
   'apps/server-web',
-  'apps/web',
   'examples/mock-host',
   'k8s',
   'terraform',
