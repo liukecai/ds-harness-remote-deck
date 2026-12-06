@@ -284,6 +284,20 @@ DS Bot は DeepSeek Harness（dsh）を bot として利用できるようにす
 - [Android ガイド](apps/android/README.md)
 - 現在の開発基準は `dsh-v0.2.3-alpha.3` です。検証範囲は[互換性ガイド](docs/compatibility.md)に記載しています。
 
+## Web コンソール（Deck、この fork で追加）
+
+ネイティブの Harness UI とモバイルアプリに加えて、この fork は `apps/web`（`@dsh-remote/deck`）を同梱します。ログイン、ホストレーダー、ワークスペース／セッション一覧、ストリーミングチャット、単発承認と構造化質問、読み取り専用のワークスペースファイル、接続診断を備えた、ゼロから実装したブラウザコンソールです。デスクトップの 3 ペインとモバイルの 1 カラムは同じ状態・操作モデルを共有します。ネイティブ Web UI は開かず、既存の v1 ワイヤプロトコル（Control WebSocket → Noise IK → Relay/WebRTC）で Remote Client として動作します。
+
+```bash
+pnpm --filter './packages/**' -r build
+pnpm --filter @dsh-remote/deck build
+DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
+```
+
+`apps/web/server.mjs` はビルド済み SPA を配信し、`/api` と `/ws` を同一オリジンでリバースプロキシするため、Caddy、Cloudflare Tunnel、Tailscale Funnel の背後で公開 HTTPS コンソールとして利用できます。`apps/web/demo/host.mjs` は実際の Harness なしで UI とプロトコルを検証するためのオプションのスクリプト Host です。詳細は [apps/web/README.md](apps/web/README.md) を参照してください。
+
+> アップストリームは Remote Web セッション UI を別リポジトリで管理しています。Deck はこの fork のブラウザ向けコントロール面のみであり、`packages/**` と `apps/server` のワイヤコントラクトは変更しません。
+
 ## 関連リンク
 
 - 関連プロジェクト: [DSH Go](https://github.com/ccch1mneyyy/dsh-go) — DeepSeek Harness をポケットに。スマートフォン上で直接実行でき、パソコンのリモート操作も可能です。Remote 連携に対応しています。

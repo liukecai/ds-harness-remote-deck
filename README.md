@@ -286,6 +286,20 @@ DS Bot is a bot plugin for DeepSeek Harness (dsh) that turns dsh into a bot. You
 - [Android guide](apps/android/README.md)
 - The current development baseline is `dsh-v0.2.3-alpha.3`; validation scope is documented in [the compatibility guide](docs/compatibility.md).
 
+## Web console (Deck, added in this fork)
+
+In addition to the native Harness UI and the mobile apps, this fork ships `apps/web` (`@dsh-remote/deck`): a from-scratch browser console with login, host radar, workspace/session explorer, streaming chat, single-use approvals and structured questions, read-only workspace files, and connection diagnostics. The desktop three-pane and mobile single-column layouts share the same state and action model. It does not open the native Web UI; it acts as a Remote Client over the existing v1 wire protocol (Control WebSocket → Noise IK → Relay/WebRTC).
+
+```bash
+pnpm --filter './packages/**' -r build
+pnpm --filter @dsh-remote/deck build
+DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
+```
+
+`apps/web/server.mjs` serves the built SPA and reverse-proxies `/api` and `/ws` on the same origin, so the console can be exposed as public HTTPS behind Caddy, Cloudflare Tunnel, or Tailscale Funnel. `apps/web/demo/host.mjs` is an optional scripted Host for validating the UI and protocol without a real Harness. See [apps/web/README.md](apps/web/README.md).
+
+> Upstream keeps the Remote Web session UI in a separate repository; Deck is only this fork's browser control surface and does not change the wire contract of `packages/**` or `apps/server`.
+
 ## Links
 
 - Friendly link: [DSH Go](https://github.com/ccch1mneyyy/dsh-go) — DeepSeek Harness in your pocket: run it locally on your phone or control your computer remotely. Remote integration is available.
