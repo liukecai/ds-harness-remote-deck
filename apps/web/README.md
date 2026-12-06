@@ -125,6 +125,12 @@ caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
+仓库还提供可复现脚本：
+
+```bash
+apps/web/deploy/deploy-static.sh root@server /srv/deck /deck/
+```
+
 要点：
 
 - `DECK_BASE` 只影响静态资源前缀；登录、`/api/v1/*`、`/ws/v1/connect` 仍是站点根相对路径，因此与 Server 天然同源，Origin 校验无需任何改动。
