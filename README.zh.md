@@ -291,6 +291,20 @@ DS Bot 是一个基于 DeepSeek Harness（简称 dsh）的 bot 插件，插件�
 - [Android 说明](apps/android/README.md)
 - 当前开发适配基线为 `dsh-v0.2.3-alpha.3`，验证范围见[兼容性说明](docs/compatibility.zh.md)。
 
+## Web 控制台（Deck，本 fork 新增）
+
+除原生 Harness 界面与手机 App 之外，本 fork 额外提供一套从零实现的浏览器控制台 `apps/web`（`@dsh-remote/deck`）：自带登录、主机雷达、工作区/会话目录、流式对话、审批与问答、只读文件与连接诊断，桌面三栏与手机单列共用同一套状态与操作。它不打开原生 Web UI，而是以 Remote Client 身份直接使用既有 v1 线协议（Control WebSocket → Noise IK → Relay/WebRTC）。
+
+```bash
+pnpm --filter './packages/**' -r build
+pnpm --filter @dsh-remote/deck build
+DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
+```
+
+`apps/web/server.mjs` 提供同源静态托管与 `/api`、`/ws` 反向代理，可直接配合 Caddy、Cloudflare Tunnel 或 Tailscale Funnel 暴露为公网 HTTPS 控制台。`apps/web/demo/host.mjs` 是可选的模拟 Host，用于没有真实 Harness 时验收 UI 与协议。详见 [apps/web/README.md](apps/web/README.md)。
+
+> 上游仓库把「Remote Web 会话 UI」划归独立仓库维护；Deck 仅作为本 fork 的浏览器端控制界面，不改变 `packages/**` 与 `apps/server` 的线上契约。
+
 ## 友情链接
 
 - 友情链接：[DSH Go](https://github.com/ccch1mneyyy/dsh-go) — 把 DeepSeek Harness 装进口袋：手机本机运行，也能遥控你的电脑。「已适配 Remote。」

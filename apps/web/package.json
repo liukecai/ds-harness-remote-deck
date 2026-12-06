@@ -1,0 +1,32 @@
+{
+  "name": "@dsh-remote/deck",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deck — an original responsive web control console for DSH Remote hosts",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "start": "node server.mjs",
+    "check": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dsh-remote/client-core": "workspace:*",
+    "@dsh-remote/crypto": "workspace:*",
+    "@dsh-remote/protocol": "workspace:*",
+    "@dsh-remote/webrtc": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8",
+    "ws": "^8.21.3"
+  }
+}
