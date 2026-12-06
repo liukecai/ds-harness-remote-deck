@@ -33,3 +33,15 @@ describe('device registration payload', () => {
     expect(device).not.toHaveProperty('privateKey')
   })
 })
+
+describe('device refresh recovery classification', () => {
+  it('keeps the identity for expired credentials but rotates it for revoked devices', async () => {
+    const { ApiError, classifyDeviceRecovery } = await import('../src/lib/api')
+    expect(classifyDeviceRecovery(new ApiError('x', 'AUTH_INVALID', 401))).toBe('reregister')
+    expect(classifyDeviceRecovery(new ApiError('x', 'TOKEN_EXPIRED', 401))).toBe('reregister')
+    expect(classifyDeviceRecovery(new ApiError('x', 'DEVICE_REVOKED', 403))).toBe('new-identity')
+    expect(classifyDeviceRecovery(new ApiError('x', 'DEVICE_NOT_FOUND', 404))).toBe('new-identity')
+    expect(classifyDeviceRecovery(new ApiError('x', 'NETWORK', 0, true))).toBe('fail')
+    expect(classifyDeviceRecovery(new Error('boom'))).toBe('fail')
+  })
+})

@@ -3,6 +3,21 @@ import type { HostDetail, HostSummary } from './types'
 export const CLIENT_VERSION = '0.1.0'
 const API_BASE = '/api/v1'
 
+/** How a failed refresh should be recovered without discarding the device identity. */
+export type DeviceRecovery = 'reregister' | 'new-identity' | 'fail'
+
+export function classifyDeviceRecovery(error: unknown): DeviceRecovery {
+  if (!(error instanceof ApiError)) return 'fail'
+  // Access/refresh credentials expired or rotated: the account token is fresh,
+  // so re-register the *same* deviceId + identityKey and keep the key.
+  if (error.code === 'AUTH_INVALID' || error.code === 'TOKEN_EXPIRED') return 'reregister'
+  // The device itself is gone/revoked or its server-side key changed: only a
+  // new identity can register again.
+  if (error.code === 'DEVICE_REVOKED' || error.code === 'DEVICE_NOT_FOUND'
+    || error.code === 'PEER_IDENTITY_MISMATCH' || error.code === 'AUTH_REQUIRED') return 'new-identity'
+  return 'fail'
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,

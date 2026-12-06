@@ -2,6 +2,7 @@ import type { HarnessClientFrame, HarnessSessionHistoryPage } from '@dsh-remote/
 import { RemoteGatewayError } from '@dsh-remote/client-core'
 import {
   ApiError,
+  classifyDeviceRecovery,
   hostDetail,
   hostPresence,
   listHosts,
@@ -184,15 +185,9 @@ export class DeckEngine {
       this.session = session
       let device = loadDevice()
       if (device === undefined) {
-        const identity = createDeviceIdentity(suggestDeviceName())
-        const tokens = await registerClientDevice(session.webToken, identity)
-        device = {
-          ...identity,
-          ...tokens,
-        }
-        saveDevice(device)
+        device = await this.registerNewDevice(session)
       } else {
-        device = await this.refreshTokens(device, true)
+        device = await this.reuseDevice(session, device)
       }
       this.device = device
       this.set({ phase: 'ready', session, device })
@@ -659,31 +654,63 @@ export class DeckEngine {
     this.set({ phase: 'login', fatalError: message })
   }
 
+  /** Register a brand-new browser identity for this account. */
+  private async registerNewDevice(session: DeckSession): Promise<DeckDevice> {
+    const identity = createDeviceIdentity(suggestDeviceName())
+    const tokens = await registerClientDevice(session.webToken, identity)
+    const device: DeckDevice = { ...identity, ...tokens }
+    saveDevice(device)
+    return device
+  }
+
+  /**
+   * Reuse the stored identity. The X25519 key never expires; only the short
+   * lived tokens do. An expired refresh token is repaired by re-registering the
+   * same deviceId + identityKey with the fresh account token, so long-idle
+   * browsers keep their host-side identity instead of silently rotating it.
+   */
+  private async reuseDevice(session: DeckSession, device: DeckDevice): Promise<DeckDevice> {
+    try {
+      return await this.refreshTokens(device, true)
+    } catch (error) {
+      const recovery = classifyDeviceRecovery(error)
+      if (recovery === 'reregister') {
+        const tokens = await registerClientDevice(session.webToken, device)
+        const next: DeckDevice = { ...device, ...tokens }
+        saveDevice(next)
+        return next
+      }
+      if (recovery === 'new-identity') {
+        clearDevice()
+        return this.registerNewDevice(session)
+      }
+      throw error
+    }
+  }
+
   private async ensureAccessToken(): Promise<string> {
     let device = this.device ?? loadDevice()
     if (device === undefined) throw new Error('设备身份不存在，请重新登录。')
     if (Date.now() > device.accessTokenExpiresAt - 60_000) {
-      device = await this.refreshTokens(device)
+      try {
+        device = await this.refreshTokens(device)
+      } catch (error) {
+        if (classifyDeviceRecovery(error) !== 'fail') {
+          await this.requireReLogin('登录已过期，请重新登录。')
+        }
+        throw error
+      }
     }
     return device.accessToken
   }
 
   private async refreshTokens(device: DeckDevice, force = false): Promise<DeckDevice> {
     if (!force && Date.now() < device.accessTokenExpiresAt - 60_000) return device
-    try {
-      const tokens = await refreshDevice(device.deviceId, device.refreshToken)
-      const next: DeckDevice = { ...device, ...tokens }
-      saveDevice(next)
-      this.device = next
-      return next
-    } catch (error) {
-      if (error instanceof ApiError && (error.code === 'AUTH_REQUIRED' || error.code === 'DEVICE_NOT_FOUND')) {
-        clearDevice()
-        this.device = undefined
-        await this.requireReLogin('浏览器设备凭据已失效，请重新登录。')
-      }
-      throw error
-    }
+    const tokens = await refreshDevice(device.deviceId, device.refreshToken)
+    const next: DeckDevice = { ...device, ...tokens }
+    saveDevice(next)
+    this.device = next
+    return next
   }
 
   /** Manually retry after a failed frame subscription. */
