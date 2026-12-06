@@ -1,0 +1,25 @@
+# Deck 与现有 Remote Server 同源部署（路径前缀方式）的 Caddy 片段。
+# 前提：Server 已由同一 Caddy 站点反代（示例中的 dsh-remote-server:8080），
+# 且该站点的 HTTPS origin 与 Server 的 DSH_SERVER_PUBLIC_URL 完全一致。
+#
+# 构建：DECK_BASE=/deck/ pnpm --filter @dsh-remote/deck build
+# 产物：apps/web/dist -> Caddy 容器可见目录（下面示例为 /config/deck）
+
+dsh.example.com {
+    redir /deck /deck/ 308
+
+    handle_path /deck/* {
+        root * /config/deck
+        header {
+            X-Content-Type-Options nosniff
+            Referrer-Policy no-referrer
+            Cache-Control "no-cache"
+        }
+        @deck_assets path /assets/*
+        header @deck_assets Cache-Control "public, max-age=31536000, immutable"
+        try_files {path} /index.html
+        file_server
+    }
+
+    reverse_proxy dsh-remote-server:8080
+}

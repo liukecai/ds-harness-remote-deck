@@ -98,6 +98,40 @@ pnpm --filter @dsh-remote/deck build   # Vite 生产构建
 
 集成测试（`tests/client-stack.test.ts`）内置一个 in-process Host 对端：真实的 Noise responder、`SecureMessageCodec` 帧、`RemoteMessage` RPC/事件，验证浏览器端 `SecureTransport` 与 `RemoteClientCore`/`HarnessAlphaClient` 的组合，并断言固定身份不匹配时 fail-closed。
 
+## 共享同源路径部署（`https://<server>/deck/`）
+
+如果已有 Caddy/Nginx 在给 Remote Server 做同源反代（Server 的 `DSH_SERVER_PUBLIC_URL` 就是这个 HTTPS origin），最省事的方式是把 Deck 作为**路径前缀静态站点**挂上去：无需新端口、新进程、新证书，`/api` 与 `/ws` 直接复用现有反代。
+
+```bash
+# 1) 以 /deck/ 为 base 构建
+DECK_BASE=/deck/ pnpm --filter @dsh-remote/deck build
+
+# 2) 把 dist 放到反向代理可见的目录（示例：Caddy 容器的 /config/deck）
+tar -C apps/web/dist -czf - . | ssh root@server 'tar -xzf - -C /srv/deck'
+
+# 3) Caddy 站点内加片段（完整示例见 apps/web/deploy/caddy-deck.snippet）
+#    dsh.example.com {
+#        redir /deck /deck/ 308
+#        handle_path /deck/* {
+#            root * /srv/deck
+#            try_files {path} /index.html
+#            file_server
+#        }
+#        reverse_proxy dsh-remote-server:8080
+#    }
+
+# 4) 校验并热加载
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+要点：
+
+- `DECK_BASE` 只影响静态资源前缀；登录、`/api/v1/*`、`/ws/v1/connect` 仍是站点根相对路径，因此与 Server 天然同源，Origin 校验无需任何改动。
+- SPA 无需服务端路由，`try_files {path} /index.html` 兜底即可。
+- 更新只替换 `assets/` 与 `index.html` 并保持文件名哈希，无需重启任何进程；回滚恢复上一版目录与 Caddyfile 备份即可。
+- 若反向代理把 `Origin` 改写成别的值（某些隧道），Server 会返回 403；同源路径部署不会触发这一步。
+
 ## 公网部署
 
 控制台与 Server 必须**同源**（Server 会校验 `Origin`，且 SPA 使用相对路径 `/api`、`/ws`）。推荐三种方式：

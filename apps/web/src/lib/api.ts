@@ -98,6 +98,9 @@ export interface TokenPair {
   refreshTokenExpiresAt: number
 }
 
+/** Register this browser as a client device. Only the public half of the
+ * identity may ever leave the browser: build the descriptor field by field so a
+ * richer local identity object can never leak its private key to the wire. */
 export function registerClientDevice(webToken: string, device: {
   deviceId: string
   name: string
@@ -109,8 +112,11 @@ export function registerClientDevice(webToken: string, device: {
     body: {
       v: 1,
       device: {
-        ...device,
+        deviceId: device.deviceId,
+        name: device.name,
         role: 'client',
+        platform: device.platform,
+        identityKey: device.identityKey,
         clientVersion: CLIENT_VERSION,
       },
     },
