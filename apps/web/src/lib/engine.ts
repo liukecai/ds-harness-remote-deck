@@ -200,7 +200,7 @@ export class DeckEngine {
   }
 
   async logout(): Promise<void> {
-    this.disconnect()
+    await this.disconnect()
     clearSession()
     clearLastHost()
     this.session = undefined
