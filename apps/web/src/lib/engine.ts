@@ -13,6 +13,12 @@ import {
   CLIENT_VERSION,
 } from './api'
 import {
+  attachmentBase64,
+  attachmentReference,
+  chatImagePreviewUrl,
+  type DraftAttachment,
+} from './attachments'
+import {
   applyApprovalRequest,
   applyApprovalResolved,
   applyEvent,
@@ -41,6 +47,7 @@ import {
 } from './identity'
 import type {
   ChatApproval,
+  ChatImage,
   ChatItem,
   ChatQuestion,
   DeckDevice,
@@ -548,17 +555,45 @@ export class DeckEngine {
 
   // ------------------------------------------------------------------ chat ---
 
-  async sendPrompt(text: string): Promise<void> {
+  /**
+   * Reads the bytes of an attachment referenced by session history so an image
+   * that was never embedded in the event stream can still be previewed. Only the
+   * session it belongs to may read it; the Host enforces that as well.
+   */
+  async loadImageAttachment(sessionId: string, image: ChatImage): Promise<string> {
+    const inline = chatImagePreviewUrl(image)
+    if (inline !== undefined) return inline
+    const connection = this.connection
+    if (connection === undefined) throw new Error('尚未连接主机')
+    const reference = attachmentReference(image)
+    if (Object.keys(reference).length === 0) throw new Error('该图片没有可读取的附件引用')
+    const { data } = await connection.hostClient.sessionAttachment(sessionId, reference)
+    const mediaType = image.mediaType ?? 'image/png'
+    const base64 = data.includes(',') ? attachmentBase64(data) : data
+    return `data:${mediaType};base64,${base64}`
+  }
+
+  async sendPrompt(text: string, drafts: DraftAttachment[] = []): Promise<void> {
     const sessionId = this.state.activeSessionId
     const connection = this.connection
     if (sessionId === undefined || connection === undefined) return
     const trimmed = text.trim()
-    if (trimmed.length === 0) return
+    if (trimmed.length === 0 && drafts.length === 0) return
+
+    // Images travel inline as base64; any other file has to be uploaded first
+    // and referenced by receipt, which the current protocol does not stage yet.
+    const images: { mediaType: string; data: string; name?: string }[] = []
+    for (const draft of drafts) {
+      if (draft.kind !== 'image') continue
+      if (draft.dataUrl === undefined) continue
+      images.push({ mediaType: draft.mediaType, data: attachmentBase64(draft.dataUrl), ...(draft.name ? { name: draft.name } : {}) })
+    }
+
     const localId = `local:${crypto.randomUUID()}`
     this.patchChat(sessionId, items => appendLocalUser(items, sessionId, localId, trimmed))
     this.set({ streaming: true })
     try {
-      await connection.hostClient.sessionPrompt(sessionId, trimmed)
+      await connection.hostClient.sessionPrompt(sessionId, trimmed, undefined, images)
       this.pendingRequests.set(localId, { sessionId, text: trimmed })
     } catch (error) {
       this.set({ streaming: false })

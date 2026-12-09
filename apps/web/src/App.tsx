@@ -6,6 +6,7 @@ import { ConsoleView } from './views/ConsoleView'
 import { CommandPalette } from './views/CommandPalette'
 import { FileSheet } from './views/FileSheet'
 import { SettingsSheet } from './views/SettingsSheet'
+import { PwaBanner } from './views/PwaBanner'
 import { Toasts } from './views/Toasts'
 import { IconLogo, IconRefresh } from './ui/icons'
 import { Mycelium } from './ui/Mycelium'
@@ -70,6 +71,7 @@ export function App() {
       <FileSheet />
       <SettingsSheet />
       <Toasts />
+      <PwaBanner />
     </>
   )
 }

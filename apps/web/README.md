@@ -19,9 +19,11 @@
 - **连接脉冲条**：链路模式（LAN/P2P/TURN/Relay）、RPC 计数、加密算法、生成状态、会话/工作区计数，滚动不占位。
 - **会话目录**：工作区分组、置顶、搜索、就地新建会话、运行/空闲状态。
 - **对话控制**：流式增量、推理折叠、工具活动卡片、**单次允许/拒绝**审批、结构化问答、模型与推理强度切换、停止回合。
+- **会话输入附件**：选择、拖拽或粘贴文件；图片（PNG/JPEG/WebP/GIF）在输入栏以缩略图预览并可点开大图，普通文件以文件名/大小标签上传；图片内联进 `session/prompt`，文件经官方 `fileUploads/upload` 暂存后只提交 opaque receipt。历史消息中的图片与文件同样恢复为缩略图/文件标签。
 - **命令面板**：`⌘/Ctrl + K`，跳会话、新建会话、重新同步、诊断、主题、断开。
 - **诊断抽屉**：链路链路链、能力清单、主机/设备指纹、字节计数、在线探测。
 - **只读工作区文件**：`workspaceFiles/list|read` 允许清单内的目录浏览与文本预览。
+- **可安装 PWA**：HTTPS 下可安装到手机主屏幕，以 `standalone` 独立窗口运行；Service Worker 预缓存版本化的应用外壳，支持离线启动、更新提示与一键刷新。缓存边界严格限定为静态外壳，`/api`、`/ws`、健康探针与所有非 GET 请求不经过缓存。
 - **移动端**：底部导航、抽屉、安全区、44px 触达、无横向滚动。
 
 ## 架构
@@ -29,6 +31,11 @@
 ```text
 apps/web
 ├─ server.mjs              # 同源边缘服务：静态 SPA + /api、/ws 反向代理（Node 内置模块）
+├─ public/manifest.webmanifest # PWA 清单（standalone、图标、主题色）
+├─ public/icons/*          # 192/512 普通与 maskable 图标、iOS 180px 图标
+├─ pwa/service-worker.js   # Service Worker 模板：版本化外壳预缓存，API/WS 不缓存
+├─ scripts/build-sw.mjs    # 构建后按产物哈希生成 dist/sw.js
+├─ src/lib/pwa.ts          # 安装提示、Service Worker 更新、离线状态
 ├─ src/lib/api.ts          # 登录 / 设备注册 / Host 列表与详情 / token 刷新
 ├─ src/lib/identity.ts     # 浏览器设备身份（X25519）与本地凭据
 ├─ src/lib/secure-transport.ts # Noise IK + 分片/重组/乱序缓冲（移植自 Android/iOS 实现）
@@ -76,6 +83,38 @@ node apps/web/server.mjs
 - `/ws/*` 原生 TCP 升级转发，Control WebSocket、Relay attach 与心跳原样透传；
 - 不缓存、不落盘、不记录凭据；`/deck/health` 仅返回 `{status, upstream}`。
 
+## 安装到手机桌面（PWA）
+
+Deck 自带 Web App Manifest 与 Service Worker，构建后会生成版本化的 `dist/sw.js`。安装能力依赖**安全上下文**：`https://` 或 `http://localhost`。手机通过 `http://<局域网 IP>:8787` 访问时仍可在线使用全部功能，但浏览器不会注册 Service Worker，也不会显示安装入口。
+
+### Android / Chrome / Edge
+
+- 用 Chrome 打开 HTTPS 地址，地址栏出现安装图标，或在菜单选择「安装应用 / 添加到主屏幕」；
+- 也可以在 Deck 的「设置 → 应用 → 安装到手机桌面」点击安装（浏览器触发 `beforeinstallprompt` 时）；
+- 安装后从主屏幕启动，使用独立窗口与安全区适配。
+
+### iOS / iPadOS
+
+- 必须用 **Safari** 打开（iOS 上 Chrome/Edge 不能添加主屏幕应用）；
+- 分享 → 添加到主屏幕；
+- iOS 使用 `apple-touch-icon` 与不透明 `black` 状态栏，顶部栏、侧栏与会话目录在手机/平板宽度改为实心背景并移除毛玻璃；`viewport-fit=cover` 与 `env(safe-area-inset-*)` 已适配刘海、Dynamic Island 与 Home Indicator，侧边栏在手机/横屏/平板上都保留关闭与底部“返回对话”入口。
+
+### 离线与更新
+
+- Service Worker 预缓存当前构建的 `index.html`、哈希后的 JS/CSS、图标与 manifest；导航请求网络优先，3.5 秒超时或离线时回退到预缓存外壳。
+- `/api`、`/ws`、健康探针（`/health`、`/healthz`、`/ready`）与所有非 GET 请求**完全绕过** Service Worker；凭据、Prompt、工具输出、终端输入不会进入 Cache Storage。
+- 新构建会生成新的缓存版本。新 Service Worker 安装完成后，页面顶部出现「控制台有新版本」提示，点击「立即刷新」才切换；也可在设置中手动检查更新。
+- 断网时只能打开静态外壳，无法建立 Noise/WebRTC 通道；恢复网络后需重新连接主机（不会重放 mutation）。
+- `sw.js` 与 `manifest.webmanifest` 由 `server.mjs` 以 `Cache-Control: no-cache` 提供；带哈希的静态资源仍为长期缓存。
+
+### 部署注意
+
+- 路径前缀部署（`DECK_BASE=/deck/`）无需额外配置：manifest 的 `start_url`/`scope` 与 Service Worker 注册都使用相对 base，`/deck/sw.js` 的默认 scope 正好是 `/deck/`。
+- 若反向代理自定义 CSP，需要允许 `worker-src 'self'` 与 `manifest-src 'self'`；`apps/web/deploy/caddy-deck.snippet` 已包含这两项。
+- 图标源文件为 `public/icon.svg`，可用 `pnpm --filter @dsh-remote/deck pwa:icons`（需要 Python 3）重新生成 PNG；生成脚本只依赖标准库。
+
+> 不提供 Web Push/后台通知：Deck 的 Host 事件依赖已建立的 E2EE 控制连接，离线推送不在当前协议范围内。
+
 ## 演示 Host（不需要真实 Harness）
 
 `demo/host.mjs` 会以一个真实的 Host 身份注册到自部署 Server，保持在线并完成真实 Noise 握手，然后用**固定假数据**响应会话/目录/提示/审批，用于 UI 与协议验收：
@@ -93,7 +132,7 @@ node apps/web/demo/host.mjs
 ```bash
 pnpm --filter @dsh-remote/deck check   # tsc
 pnpm --filter @dsh-remote/deck test    # Vitest：Noise IK 握手、能力探测、RPC、快照/流式、审批
-pnpm --filter @dsh-remote/deck build   # Vite 生产构建
+pnpm --filter @dsh-remote/deck build   # Vite 生产构建 + 生成版本化 dist/sw.js
 ```
 
 集成测试（`tests/client-stack.test.ts`）内置一个 in-process Host 对端：真实的 Noise responder、`SecureMessageCodec` 帧、`RemoteMessage` RPC/事件，验证浏览器端 `SecureTransport` 与 `RemoteClientCore`/`HarnessAlphaClient` 的组合，并断言固定身份不匹配时 fail-closed。
@@ -192,6 +231,7 @@ docker run --rm -p 8787:8787 -e DECK_UPSTREAM_URL=http://server:8080 dsh-deck
 ## 安全边界
 
 - 设备私钥与 device token 存于浏览器 `localStorage`（与手机端 secure storage 同级职责）。公网部署务必终结 TLS，且不要把它挂在不受信任的第三方源上。
+- PWA 的 Service Worker 只缓存静态外壳；`/api`、`/ws`、健康探针与非 GET 请求不经过缓存，Cache Storage 中不出现凭据、Prompt、工具输出或终端输入。
 - 登录密码只发送到当前源站，不写日志、不进 URL。
 - 审批严格单次；`allow_session` / `allow-always` 不在协议内，也不在 UI 内。
 - 只读文件接口沿用 Host 的 allowlist 与工作区包含校验；不提供写文件、通用 shell 或远程桌面。
@@ -200,5 +240,7 @@ docker run --rm -p 8787:8787 -e DECK_UPSTREAM_URL=http://server:8080 dsh-deck
 ## 已知限制
 
 - 无账号体系：只支持自部署单账号 Server 的账号密码登录；多账号/管理后台属于独立仓库范围。
-- 暂不支持图片/附件上传、终端面板、计划任务、ACP/CodeX 后端（协议已具备，UI 聚焦 Harness 主线）。
+- 暂不支持终端面板、计划任务、ACP/CodeX 后端（协议已具备，UI 聚焦 Harness 主线）。
+- 附件大小与数量以 Host 的 `imageLimits` 与官方文件服务为准；浏览器本地另有 8 MiB/图片、32 MiB/消息图片和 64 MiB/文件的内存保护上限。连接断开或 Host 拒绝上传时不会自动重试，需要重新添加附件。
 - 免费隧道（serveo / pinggy / trycloudflare）均可能插入一次性提示页或随机域名，仅用于验收演示。
+- 手机通过局域网 HTTP 访问时无法安装 PWA、无法注册 Service Worker；离线启动与安装需要 HTTPS。iOS 仅 Safari 支持「添加到主屏幕」，且不提供 Web Push 后台通知。

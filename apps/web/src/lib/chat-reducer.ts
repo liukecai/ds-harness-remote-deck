@@ -1,5 +1,8 @@
+import { isImageMediaType } from './attachments'
 import type {
   ChatApproval,
+  ChatFileAttachment,
+  ChatImage,
   ChatItem,
   ChatMessage,
   ChatQuestion,
@@ -46,6 +49,81 @@ function reasoningOf(data: Rec): string {
   return content.flatMap(block => isRec(block) && block.type === 'reasoning' && typeof block.text === 'string' ? [block.text] : []).join('\n')
 }
 
+function numberOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+const INLINE_IMAGE_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/u
+
+/**
+ * User prompts persist image/file blocks next to text. The console keeps them
+ * so a refreshed transcript still shows what was attached, not just the text.
+ */
+function messageImages(data: Rec): ChatImage[] {
+  const message = isRec(data.message) ? data.message : data
+  const content = Array.isArray(message.content) ? message.content : []
+  const blocks = content.flatMap(block => isRec(block) && block.type === 'tool-result' && Array.isArray(block.content)
+    ? block.content
+    : [block])
+  const images: ChatImage[] = []
+  const seen = new Set<string>()
+  for (const [index, block] of blocks.entries()) {
+    if (!isRec(block) || block.type !== 'image') continue
+    const attachment = isRec(block.attachment) ? block.attachment : {}
+    const attachmentId = str(block.attachmentId) ?? str(attachment.attachmentId)
+    const mediaType = str(block.mediaType) ?? str(block.mimeType) ?? str(attachment.mediaType) ?? str(attachment.mimeType)
+    const data = str(block.data) ?? str(attachment.data)
+    const url = str(block.url) ?? str(block.uri) ?? str(attachment.url) ?? str(attachment.uri)
+    const inlineUrl = url !== undefined && INLINE_IMAGE_URL.test(url) ? url : undefined
+    const base64 = data !== undefined && mediaType !== undefined && isImageMediaType(mediaType) ? data : undefined
+    if (attachmentId === undefined && inlineUrl === undefined && base64 === undefined) continue
+    const name = str(block.name) ?? str(attachment.name) ?? str(attachment.fileName)
+    const bytes = numberOf(block.bytes) ?? numberOf(attachment.bytes) ?? numberOf(attachment.size)
+    const width = numberOf(block.width) ?? numberOf(attachment.width)
+    const height = numberOf(block.height) ?? numberOf(attachment.height)
+    const key = attachmentId ?? `${index}:${name ?? ''}:${bytes ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    images.push({
+      ...(attachmentId === undefined ? {} : { attachmentId }),
+      ...(name === undefined ? {} : { name }),
+      ...(mediaType === undefined ? {} : { mediaType }),
+      ...(bytes === undefined ? {} : { bytes }),
+      ...(width === undefined ? {} : { width }),
+      ...(height === undefined ? {} : { height }),
+      ...(inlineUrl === undefined ? {} : { url: inlineUrl }),
+      ...(base64 === undefined ? {} : { data: base64 }),
+    })
+  }
+  return images
+}
+
+function messageFiles(data: Rec): ChatFileAttachment[] {
+  const message = isRec(data.message) ? data.message : data
+  const content = Array.isArray(message.content) ? message.content : []
+  const files: ChatFileAttachment[] = []
+  const seen = new Set<string>()
+  for (const block of content) {
+    if (!isRec(block) || block.type !== 'file') continue
+    const attachment = isRec(block.attachment) ? block.attachment : {}
+    const name = str(block.name) ?? str(attachment.name) ?? str(attachment.fileName)
+    if (name === undefined) continue
+    const attachmentId = str(block.attachmentId) ?? str(attachment.attachmentId)
+    const bytes = numberOf(block.bytes) ?? numberOf(attachment.bytes) ?? numberOf(attachment.size)
+    const mediaType = str(block.mediaType) ?? str(attachment.mediaType) ?? str(attachment.mimeType)
+    const key = attachmentId ?? name
+    if (seen.has(key)) continue
+    seen.add(key)
+    files.push({
+      name,
+      ...(attachmentId === undefined ? {} : { attachmentId }),
+      ...(bytes === undefined ? {} : { bytes }),
+      ...(mediaType === undefined ? {} : { mediaType }),
+    })
+  }
+  return files
+}
+
 function messageIdOf(data: Rec): string | undefined {
   const message = isRec(data.message) ? data.message : data
   return str(message.id)
@@ -87,9 +165,20 @@ export function applyEvent(items: ChatItem[], event: RawEvent, sessionId: string
   if (event.type === 'user/message') {
     if (!isHumanUser(data)) return items
     const text = textOf(data)
+    const images = messageImages(data)
+    const files = messageFiles(data)
     const id = messageIdOf(data) ?? `user:${event.seq ?? eventTime(event)}`
-    if (!visible(text) || items.some(item => item.id === id)) return items
-    return [...items, { kind: 'message', id, sessionId, role: 'user', text, createdAt: eventTime(event) }]
+    if ((!visible(text) && images.length === 0 && files.length === 0) || items.some(item => item.id === id)) return items
+    return [...items, {
+      kind: 'message',
+      id,
+      sessionId,
+      role: 'user',
+      text,
+      createdAt: eventTime(event),
+      ...(images.length === 0 ? {} : { images }),
+      ...(files.length === 0 ? {} : { files }),
+    }]
   }
   if (event.type === 'assistant/message') {
     const text = textOf(data)
@@ -373,9 +462,24 @@ export function applyQuestionResolved(items: ChatItem[], payload: Rec): ChatItem
 }
 
 /** Locally insert the user's own bubble before the Host echo arrives. */
-export function appendLocalUser(items: ChatItem[], sessionId: string, id: string, text: string): ChatItem[] {
+export function appendLocalUser(
+  items: ChatItem[],
+  sessionId: string,
+  id: string,
+  text: string,
+  attachments?: { images?: ChatImage[]; files?: ChatFileAttachment[] },
+): ChatItem[] {
   if (items.some(item => item.id === id)) return items
-  const message: ChatMessage = { kind: 'message', id, sessionId, role: 'user', text, createdAt: Date.now() }
+  const message: ChatMessage = {
+    kind: 'message',
+    id,
+    sessionId,
+    role: 'user',
+    text,
+    createdAt: Date.now(),
+    ...(attachments?.images === undefined || attachments.images.length === 0 ? {} : { images: attachments.images }),
+    ...(attachments?.files === undefined || attachments.files.length === 0 ? {} : { files: attachments.files }),
+  }
   return [...items, message]
 }
 

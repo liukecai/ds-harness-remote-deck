@@ -23,8 +23,8 @@ import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
-// Deploying under a path prefix (`DECK_BASE=/deck/`) has to be accepted by the
-// edge server too, otherwise every /deck/* request falls back to index.html.
+// Keep the worker's own location in sync with the build so it always runs with
+// the registered scope (a nested `new URL('./', location)` resolves one level too deep).
 const DEPLOY_BASE = process.env.DECK_BASE ?? '/'
 const dist = resolve(root, 'dist')
 const indexPath = join(dist, 'index.html')
@@ -40,6 +40,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.webp': 'image/webp',
@@ -119,20 +120,26 @@ function proxyUpgrade(req, socket, head) {
   })
 }
 
-function stripBase(relative) {
-  if (!DEPLOY_BASE.startsWith('/') || DEPLOY_BASE === '/') return relative
-  const prefix = DEPLOY_BASE.replace(/\/+$/u, '').replace(/^\/+/, '')
-  if (relative === prefix) return ''
-  return relative.startsWith(`${prefix}/`) ? relative.slice(prefix.length + 1) : relative
-}
-
-function fileHeaders(ext) {
+function fileHeaders(ext, relative = '') {
+  // The service worker and manifest must never be pinned by HTTP caching, even
+  // though hashed assets next to them are immutable.
+  const cacheControl = relative === 'sw.js' || basePathOf(relative) === 'sw.js' || ext === '.html' || ext === '.webmanifest'
+    ? 'no-cache'
+    : relative.startsWith('icons/')
+      ? 'public, max-age=86400'
+      : 'public, max-age=31536000, immutable'
   return {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
-    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   }
+}
+
+function basePathOf(relative) {
+  if (!DEPLOY_BASE.startsWith('/') || DEPLOY_BASE === '/') return relative
+  const prefix = DEPLOY_BASE.replace(/\/+$/u, '').replace(/^\/+/, '')
+  return relative === prefix ? '' : relative.startsWith(`${prefix}/`) ? relative.slice(prefix.length + 1) : relative
 }
 
 const server = createServer((req, res) => {
@@ -146,15 +153,22 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ status: 'ok', upstream: upstream.origin }))
     return
   }
-  const relative = stripBase(normalize(decodeURIComponent(path)).replace(/^([/\\])+/, ''))
+  const relative = basePathOf(normalize(decodeURIComponent(path)).replace(/^([/\\])+/, ''))
   const target = resolve(dist, relative)
   const isInside = target === dist || target.startsWith(dist + '/')
   if (relative !== '' && relative !== 'index.html' && isInside && existsSync(target) && statSync(target).isFile()) {
     // Content-Length matters behind tunnels that mishandle chunked responses for
     // large assets; these files are small enough to buffer.
     const body = readFileSync(target)
-    res.writeHead(200, { ...fileHeaders(extname(target).toLowerCase()), 'Content-Length': String(body.byteLength) })
+    res.writeHead(200, { ...fileHeaders(extname(target).toLowerCase(), relative), 'Content-Length': String(body.byteLength) })
     res.end(body)
+    return
+  }
+  // PWA control files must never fall back to index.html: a 200 HTML response
+  // for sw.js/manifest would be parsed as the wrong content type.
+  if (relative === 'sw.js' || relative === 'manifest.webmanifest') {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache' })
+    res.end('Not found')
     return
   }
   // SPA fallback.

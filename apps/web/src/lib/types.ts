@@ -58,6 +58,11 @@ export interface RemoteSession {
   cwd?: string
   agentPreset?: string
   origin?: 'subagent' | 'side'
+  /** Host session projections (title, imageLimits, inbox, …) as delivered by `session/list`. */
+  projections?: {
+    asOfSeq?: number
+    values?: Record<string, unknown>
+  }
 }
 
 export interface ConnectionInfo {
@@ -77,6 +82,30 @@ export type ChatItem =
   | ChatApproval
   | ChatQuestion
 
+/** One user-attached image; `url`/`data` are present when the Host echoed the bytes. */
+export interface ChatImage {
+  name?: string
+  mediaType?: string
+  /** Base64 payload without the data-URL prefix. */
+  data?: string
+  /** `data:image/...;base64,...` preview, when already known locally. */
+  url?: string
+  attachmentId?: string
+  bytes?: number
+  width?: number
+  height?: number
+}
+
+/** One user-submitted file attachment (staged through the official file service). */
+export interface ChatFileAttachment {
+  name: string
+  bytes?: number
+  mediaType?: string
+  attachmentId?: string
+  /** Present while a client-side upload is still in flight. */
+  uploading?: boolean
+}
+
 export interface ChatMessage {
   kind: 'message'
   id: string
@@ -90,6 +119,8 @@ export interface ChatMessage {
   usageOnly?: boolean
   context?: boolean
   failed?: string
+  images?: ChatImage[]
+  files?: ChatFileAttachment[]
 }
 
 export interface ChatTool {

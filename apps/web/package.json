@@ -6,11 +6,12 @@
   "description": "Deck — an original responsive web control console for DSH Remote hosts",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "build": "vite build && node scripts/build-sw.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "start": "node server.mjs",
     "check": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pwa:icons": "python3 scripts/generate-pwa-icons.py"
   },
   "dependencies": {
     "@dsh-remote/client-core": "workspace:*",

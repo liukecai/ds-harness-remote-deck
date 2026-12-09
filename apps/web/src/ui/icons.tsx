@@ -49,6 +49,9 @@ export const IconStop = (p: IconProps) => (
 export const IconRefresh = (p: IconProps) => (
   <svg {...base(p)}><path d="M20 11.5A8 8 0 0 0 6.3 6.3L4 8.5M4 4.5v4h4M4 12.5a8 8 0 0 0 13.7 5.2L20 15.5M20 19.5v-4h-4" /></svg>
 )
+export const IconDownload = (p: IconProps) => (
+  <svg {...base(p)}><path d="M12 3.5v11.5M7.5 10.5 12 15l4.5-4.5M4.5 19.5h15" /></svg>
+)
 export const IconLock = (p: IconProps) => (
   <svg {...base(p)}><rect x="4.5" y="10" width="15" height="10" rx="2.2" /><path d="M8 10V7.5a4 4 0 0 1 8 0V10" /></svg>
 )
@@ -90,6 +93,12 @@ export const IconCheck = (p: IconProps) => (
 )
 export const IconX = (p: IconProps) => (
   <svg {...base(p)}><path d="m6 6 12 12M18 6 6 18" /></svg>
+)
+export const IconPaperclip = (p: IconProps) => (
+  <svg {...base(p)}><path d="M20 11.5 12.2 19.3a4.8 4.8 0 0 1-6.8-6.8l8-8a3.2 3.2 0 0 1 4.5 4.5l-8 8a1.6 1.6 0 0 1-2.3-2.3l7.3-7.3" /></svg>
+)
+export const IconImage = (p: IconProps) => (
+  <svg {...base(p)}><rect x="3.5" y="4.5" width="17" height="15" rx="2.2" /><circle cx="9" cy="10" r="1.6" /><path d="m4.5 17 4.6-4.3 3.2 3 2.6-2.4 4.6 4.2" /></svg>
 )
 export const IconLink = (p: IconProps) => (
   <svg {...base(p)}><path d="M10 14a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11 7.3" /><path d="M14 10a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7L13 16.7" /></svg>

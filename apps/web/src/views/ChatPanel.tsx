@@ -1,13 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { useDeck, useEngine } from '../store'
 import { Button, Chip, EmptyState, IconButton, Kbd, Spinner, StatusDot } from '../ui/primitives'
 import { Markdown } from '../ui/markdown'
 import {
-  IconArrowDown, IconBolt, IconChat, IconChevronDown, IconChip, IconEye, IconFile, IconLogo,
-  IconPalette, IconRefresh, IconSend, IconSpark, IconStop, IconTool,
+  IconArrowDown, IconBolt, IconChat, IconChevronDown, IconChip, IconEye, IconFile, IconImage, IconLogo,
+  IconPalette, IconPaperclip, IconRefresh, IconSend, IconSpark, IconStop, IconTool, IconX,
 } from '../ui/icons'
-import { relativeTime } from '../lib/engine'
-import type { ChatApproval, ChatItem, ChatMessage, ChatQuestion, ChatTool } from '../lib/types'
+import { errorText, relativeTime } from '../lib/engine'
+import {
+  attachmentBase64,
+  chatImagePreviewUrl,
+  classifyAttachmentFile,
+  formatBytes,
+  imageLimitsForSession,
+  imageMediaTypeOf,
+  MAX_FILES_PER_MESSAGE,
+  readFileAsDataUrl,
+  readImageDimensions,
+  sanitizeAttachmentName,
+  sniffImageMediaType,
+  validateFileCandidate,
+  validateImageCandidate,
+  type DraftAttachment,
+} from '../lib/attachments'
+import type { ChatApproval, ChatImage, ChatItem, ChatMessage, ChatQuestion, ChatTool, RemoteSession } from '../lib/types'
 import type { DeckEngine } from '../lib/engine'
 import type { DeckState } from '../lib/types'
 
@@ -17,6 +33,11 @@ const QUICK_PROMPTS = [
   '列出今天修改过的文件',
   '继续上次未完成的任务',
 ]
+
+interface ImagePreviewState {
+  src: string
+  name?: string
+}
 
 /** The transcript + composer surface. */
 export function ChatPanel() {
@@ -28,6 +49,7 @@ export function ChatPanel() {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const stickRef = useRef(true)
   const [showJump, setShowJump] = useState(false)
+  const [preview, setPreview] = useState<ImagePreviewState>()
 
   useEffect(() => {
     const element = scrollRef.current
@@ -107,7 +129,7 @@ export function ChatPanel() {
           {activeSessionId === undefined && (
             <EmptyState icon={<IconChat size={22} />} title="选择一段会话" detail="从左侧目录挑选会话，或新建一段会话开始控制远端主机。" />
           )}
-          {items.map(item => <ChatRow key={item.id} item={item} />)}
+          {items.map(item => <ChatRow key={item.id} item={item} onPreview={setPreview} />)}
         </div>
       </div>
 
@@ -129,7 +151,8 @@ export function ChatPanel() {
         </div>
       )}
 
-      <Composer engine={engine} state={state} disabled={activeSessionId === undefined} />
+      <Composer engine={engine} state={state} session={session} disabled={activeSessionId === undefined} onPreview={setPreview} />
+      {preview !== undefined && <ImageLightbox preview={preview} onClose={() => setPreview(undefined)} />}
     </main>
   )
 }
@@ -162,15 +185,16 @@ function PulseStrip({ state }: { state: DeckState }) {
   )
 }
 
-function ChatRow({ item }: { item: ChatItem }) {
-  if (item.kind === 'message') return <MessageRow item={item} />
+function ChatRow({ item, onPreview }: { item: ChatItem; onPreview: (preview: ImagePreviewState) => void }) {
+  if (item.kind === 'message') return <MessageRow item={item} onPreview={onPreview} />
   if (item.kind === 'tool') return <ToolRow item={item} />
   if (item.kind === 'approval') return <ApprovalCard item={item} />
   return <QuestionCard item={item} />
 }
 
-function MessageRow({ item }: { item: ChatMessage }) {
+function MessageRow({ item, onPreview }: { item: ChatMessage; onPreview: (preview: ImagePreviewState) => void }) {
   const isUser = item.role === 'user'
+  const hasAttachments = (item.images?.length ?? 0) > 0 || (item.files?.length ?? 0) > 0
   return (
     <div className={`msg msg--${isUser ? 'user' : 'assistant'}`}>
       <div className="msg__avatar">
@@ -178,6 +202,30 @@ function MessageRow({ item }: { item: ChatMessage }) {
       </div>
       <div className="msg__body">
         <div className="msg__bubble">
+          {(item.images?.length ?? 0) > 0 && (
+            <div className="msg__images">
+              {item.images!.map((image, index) => (
+                <MessageImage
+                  key={`${image.attachmentId ?? image.name ?? 'image'}:${index}`}
+                  image={image}
+                  sessionId={item.sessionId}
+                  onPreview={onPreview}
+                />
+              ))}
+            </div>
+          )}
+          {(item.files?.length ?? 0) > 0 && (
+            <div className="msg__files">
+              {item.files!.map((file, index) => (
+                <span className="msg__file" key={`${file.attachmentId ?? file.name}:${index}`} title={file.name}>
+                  <IconFile size={13} />
+                  <span className="truncate">{file.name}</span>
+                  {file.bytes !== undefined && <span className="msg__file-size">{formatBytes(file.bytes)}</span>}
+                  {file.uploading === true && <Spinner size={11} />}
+                </span>
+              ))}
+            </div>
+          )}
           {item.reasoning !== undefined && item.reasoning.length > 0 && (
             <details className="reasoning" style={{ marginBottom: item.text.length > 0 ? 10 : 0 }}>
               <summary>推理过程 · {item.reasoning.length} 字</summary>
@@ -186,7 +234,7 @@ function MessageRow({ item }: { item: ChatMessage }) {
           )}
           {item.text.length > 0
             ? <Markdown text={item.text} />
-            : item.reasoning === undefined && <span className="muted small">（无正文内容）</span>}
+            : item.reasoning === undefined && !hasAttachments && <span className="muted small">（无正文内容）</span>}
           {item.streaming === true && <span className="streaming-caret" aria-hidden />}
         </div>
         <div className="msg__meta">
@@ -197,6 +245,49 @@ function MessageRow({ item }: { item: ChatMessage }) {
       </div>
     </div>
   )
+}
+
+function MessageImage({
+  image,
+  sessionId,
+  onPreview,
+}: {
+  image: ChatImage
+  sessionId: string
+  onPreview: (preview: ImagePreviewState) => void
+}) {
+  const engine = useEngine()
+  const [src, setSrc] = useState<string | undefined>(() => chatImagePreviewUrl(image))
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (src !== undefined) return
+    let disposed = false
+    setFailed(false)
+    void engine.loadImageAttachment(sessionId, image).then(
+      url => { if (!disposed) setSrc(url) },
+      () => { if (!disposed) setFailed(true) },
+    )
+    return () => { disposed = true }
+  }, [engine, image, sessionId, src])
+
+  const name = image.name ?? '图片'
+  if (src !== undefined) {
+    return (
+      <button type="button" className="msg__image" title={name} aria-label={`预览图片 ${name}`} onClick={() => onPreview({ src, name })}>
+        <img src={src} alt={name} loading="lazy" />
+      </button>
+    )
+  }
+  if (failed) {
+    return (
+      <span className="msg__image msg__image--failed" title={name}>
+        <IconImage size={15} />
+        <span className="truncate">{name}</span>
+      </span>
+    )
+  }
+  return <span className="msg__image msg__image--loading"><Spinner size={15} /></span>
 }
 
 function ToolRow({ item }: { item: ChatTool }) {
@@ -302,16 +393,34 @@ function QuestionCard({ item }: { item: ChatQuestion }) {
   )
 }
 
-function Composer({ engine, state, disabled }: { engine: DeckEngine; state: DeckState; disabled: boolean }) {
+function Composer({
+  engine,
+  state,
+  session,
+  disabled,
+  onPreview,
+}: {
+  engine: DeckEngine
+  state: DeckState
+  session: RemoteSession | undefined
+  disabled: boolean
+  onPreview: (preview: ImagePreviewState) => void
+}) {
   const [text, setText] = useState('')
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [attachError, setAttachError] = useState<string>()
+  const [dragging, setDragging] = useState(false)
   const [draftSession, setDraftSession] = useState(state.activeSessionId)
   const areaRef = useRef<HTMLTextAreaElement | null>(null)
+  const fileRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     // Keep an in-progress draft when the panel re-renders for other sessions.
     if (state.activeSessionId !== draftSession) {
       setDraftSession(state.activeSessionId)
       setText('')
+      setAttachments([])
+      setAttachError(undefined)
     }
   }, [state.activeSessionId, draftSession])
 
@@ -321,6 +430,8 @@ function Composer({ engine, state, disabled }: { engine: DeckEngine; state: Deck
     area.style.height = 'auto'
     area.style.height = `${Math.min(area.scrollHeight, window.innerHeight * 0.4)}px`
   }, [text])
+
+  const limits = useMemo(() => imageLimitsForSession(session), [session])
 
   const catalog = state.modelCatalog
   const current = catalog?.current
@@ -336,25 +447,169 @@ function Composer({ engine, state, disabled }: { engine: DeckEngine; state: Deck
   const currentOption = options.find(option => option.value === currentValue)
   const effortValue = current?.reasoningEffort ?? currentOption?.defaultEffort ?? ''
 
+  const addFiles = async (incoming: readonly File[]) => {
+    if (disabled || state.streaming || incoming.length === 0) return
+    let next = [...attachments]
+    let error: string | undefined
+    for (const file of incoming) {
+      const name = sanitizeAttachmentName(file.name)
+      if (classifyAttachmentFile(file) === 'file') {
+        if (next.filter(item => item.kind === 'file').length >= MAX_FILES_PER_MESSAGE) {
+          error = `每条消息最多添加 ${MAX_FILES_PER_MESSAGE} 个文件。`
+          continue
+        }
+        const invalid = validateFileCandidate(name, file.size)
+        if (invalid !== undefined) {
+          error = invalid
+          continue
+        }
+        next.push({
+          id: crypto.randomUUID(),
+          kind: 'file',
+          name,
+          mediaType: file.type.length > 0 ? file.type : 'application/octet-stream',
+          bytes: file.size,
+          file,
+        })
+        continue
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file)
+        const mediaType = sniffImageMediaType(attachmentBase64(dataUrl)) ?? imageMediaTypeOf(file)
+        if (mediaType === undefined) {
+          error = `“${name}”的格式不受支持，请选择 PNG、JPEG、WebP 或 GIF 图片。`
+          continue
+        }
+        const { width, height } = await readImageDimensions(dataUrl)
+        const images = next.filter(item => item.kind === 'image')
+        const invalid = validateImageCandidate(
+          { name, mediaType, bytes: file.size, width, height },
+          { count: images.length, bytes: images.reduce((total, item) => total + item.bytes, 0) },
+          limits,
+        )
+        if (invalid !== undefined) {
+          error = invalid
+          continue
+        }
+        next.push({
+          id: crypto.randomUUID(),
+          kind: 'image',
+          name,
+          mediaType,
+          bytes: file.size,
+          file,
+          dataUrl,
+          width,
+          height,
+        })
+      } catch (cause) {
+        error = errorText(cause)
+      }
+    }
+    setAttachments(next)
+    setAttachError(error)
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachments(current => current.filter(item => item.id !== id))
+    setAttachError(undefined)
+  }
+
+  const canSend = !disabled && !state.streaming && (text.trim().length > 0 || attachments.length > 0)
+
   const send = () => {
+    if (!canSend) return
     const value = text.trim()
-    if (value.length === 0 || disabled || state.streaming) return
+    const drafts = attachments
     setText('')
-    void engine.sendPrompt(value)
+    setAttachments([])
+    setAttachError(undefined)
+    void engine.sendPrompt(value, drafts)
+  }
+
+  const hasFiles = (event: DragEvent<HTMLElement>) => Array.from(event.dataTransfer.types).includes('Files')
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(event.clipboardData.files)
+    if (files.length > 0) {
+      event.preventDefault()
+      void addFiles(files)
+    }
   }
 
   const isMobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches
 
   return (
-    <div className="composer-wrap">
+    <div
+      className={`composer-wrap ${dragging ? 'composer-wrap--drop' : ''}`}
+      onDragOver={event => {
+        if (!hasFiles(event)) return
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false)
+      }}
+      onDrop={event => {
+        event.preventDefault()
+        setDragging(false)
+        if (hasFiles(event)) void addFiles(Array.from(event.dataTransfer.files))
+      }}
+    >
+      {dragging && <div className="composer__drop" aria-hidden>松开以添加附件</div>}
       <div className="composer">
+        {attachments.length > 0 && (
+          <div className="composer__attachments">
+            {attachments.map(attachment => attachment.kind === 'image'
+              ? (
+                  <div className="composer__thumb" key={attachment.id}>
+                    <button
+                      type="button"
+                      className="composer__thumb-button"
+                      title={attachment.name}
+                      aria-label={`预览图片 ${attachment.name}`}
+                      onClick={() => {
+                        if (attachment.dataUrl !== undefined) onPreview({ src: attachment.dataUrl, name: attachment.name })
+                      }}
+                    >
+                      {attachment.dataUrl !== undefined && <img src={attachment.dataUrl} alt={attachment.name} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="composer__thumb-remove"
+                      aria-label={`移除图片 ${attachment.name}`}
+                      onClick={() => removeAttachment(attachment.id)}
+                    >
+                      <IconX size={10} />
+                    </button>
+                  </div>
+                )
+              : (
+                  <div className="composer__file" key={attachment.id}>
+                    <IconFile size={13} />
+                    <span className="composer__file-name" title={attachment.name}>{attachment.name}</span>
+                    <span className="composer__file-size">{formatBytes(attachment.bytes)}</span>
+                    <button
+                      type="button"
+                      className="composer__file-remove"
+                      aria-label={`移除文件 ${attachment.name}`}
+                      onClick={() => removeAttachment(attachment.id)}
+                    >
+                      <IconX size={10} />
+                    </button>
+                  </div>
+                ))}
+          </div>
+        )}
+        {attachError !== undefined && <div className="composer__error">{attachError}</div>}
         <textarea
           ref={areaRef}
           value={text}
           disabled={disabled}
-          placeholder={disabled ? '先选择一段会话…' : '给远端 Harness 下达指令…'}
+          placeholder={disabled ? '先选择一段会话…' : '给远端 Harness 下达指令，或拖入文件 / 粘贴图片…'}
           rows={1}
           onChange={event => setText(event.target.value)}
+          onPaste={onPaste}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && (!isMobile || event.metaKey || event.ctrlKey)) {
               event.preventDefault()
@@ -363,6 +618,27 @@ function Composer({ engine, state, disabled }: { engine: DeckEngine; state: Deck
           }}
         />
         <div className="composer__bar">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={event => {
+              const files = Array.from(event.target.files ?? [])
+              event.target.value = ''
+              void addFiles(files)
+            }}
+          />
+          <button
+            type="button"
+            className="composer__attach icon-btn"
+            title="添加附件"
+            aria-label="添加附件"
+            disabled={disabled || state.streaming}
+            onClick={() => fileRef.current?.click()}
+          >
+            <IconPaperclip size={16} />
+          </button>
           {options.length > 0 && (
             <label className="select-chip" title="切换模型">
               <IconChip size={12} />
@@ -405,10 +681,49 @@ function Composer({ engine, state, disabled }: { engine: DeckEngine; state: Deck
                 </button>
               )
             : (
-                <button className="send-btn" type="button" title="发送" aria-label="发送" disabled={disabled || text.trim().length === 0} onClick={send}>
+                <button className="send-btn" type="button" title="发送" aria-label="发送" disabled={!canSend} onClick={send}>
                   <IconSend size={16} />
                 </button>
               )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ImageLightbox({ preview, onClose }: { preview: ImagePreviewState; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = previous
+    }
+  }, [onClose])
+
+  return (
+    <div
+      className="image-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={preview.name ?? '图片预览'}
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div className="image-lightbox__panel">
+        <img src={preview.src} alt={preview.name ?? '图片'} />
+        <div className="image-lightbox__bar">
+          <span className="truncate small">{preview.name ?? '图片'}</span>
+          <div className="grow" />
+          <a className="btn btn--ghost btn--sm" href={preview.src} download={preview.name ?? 'image'}>下载</a>
+          <IconButton label="关闭预览" onClick={onClose}>
+            <IconX size={16} />
+          </IconButton>
         </div>
       </div>
     </div>

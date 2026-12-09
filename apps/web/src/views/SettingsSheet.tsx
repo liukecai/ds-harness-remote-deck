@@ -2,14 +2,24 @@ import { useState } from 'react'
 import { identityFingerprint } from '@dsh-remote/crypto'
 import { useDeck, useEngine } from '../store'
 import { Button, Chip, Kbd, Overlay, SectionLabel } from '../ui/primitives'
-import { IconBolt, IconLock, IconMoon, IconSun } from '../ui/icons'
+import { IconBolt, IconDownload, IconLock, IconMoon, IconSun } from '../ui/icons'
+import { installDescription, pwa, usePwa } from '../lib/pwa'
 import { relativeTime } from '../lib/engine'
 
 /** Preferences, identity material and session actions. */
 export function SettingsSheet() {
   const state = useDeck()
   const engine = useEngine()
+  const pwaState = usePwa()
   const [confirmForget, setConfirmForget] = useState(false)
+  const [installNote, setInstallNote] = useState<string | undefined>(undefined)
+
+  const handleInstall = async () => {
+    const outcome = await pwa.promptInstall()
+    if (outcome === 'dismissed') setInstallNote('已取消安装；可稍后从浏览器菜单重新安装。')
+    else if (outcome === 'unavailable') setInstallNote('浏览器没有提供安装提示，请使用菜单中的「安装应用」。')
+    else setInstallNote(undefined)
+  }
 
   const fingerprint = (() => {
     try {
@@ -36,6 +46,44 @@ export function SettingsSheet() {
               <IconSun size={12} /> 浅色
             </button>
           </div>
+        </div>
+      </section>
+
+      <section className="col" style={{ gap: 4 }}>
+        <SectionLabel>应用</SectionLabel>
+        <div className="settings-row">
+          <div className="settings-row__main">
+            <span className="settings-row__title">
+              {pwaState.install === 'installed' ? (pwaState.standalone ? '已安装为独立应用' : '已安装到桌面') : '安装到手机桌面'}
+            </span>
+            <span className="settings-row__detail">{installDescription(pwaState)}</span>
+            {installNote !== undefined && <span className="settings-row__detail">{installNote}</span>}
+          </div>
+          {pwaState.install === 'available'
+            ? (
+                <Button variant="soft" size="sm" icon={<IconDownload size={14} />} onClick={() => { void handleInstall() }}>
+                  安装
+                </Button>
+              )
+            : <Chip tone={pwaState.install === 'installed' ? 'accent' : 'neutral'}>{pwaState.install === 'installed' ? 'PWA' : 'web'}</Chip>}
+        </div>
+        <div className="settings-row">
+          <div className="settings-row__main">
+            <span className="settings-row__title">离线外壳与更新</span>
+            <span className="settings-row__detail">
+              {pwaState.controlled
+                ? '应用外壳由 Service Worker 缓存；API、WebSocket、凭据与消息内容从不缓存。'
+                : pwaState.install === 'insecure'
+                  ? '需要 HTTPS 才能启用 Service Worker、离线启动与安装。'
+                  : 'Service Worker 尚未接管当前页面；刷新后启用离线外壳。'}
+            </span>
+            {pwaState.updateReady && (
+              <span className="settings-row__detail" style={{ color: 'var(--accent)' }}>新版本已下载，等待刷新。</span>
+            )}
+          </div>
+          {pwaState.updateReady
+            ? <Button variant="soft" size="sm" onClick={() => pwa.applyUpdate()}>立即刷新</Button>
+            : <Button variant="ghost" size="sm" disabled={!pwaState.controlled} onClick={() => { void pwa.checkForUpdate() }}>检查更新</Button>}
         </div>
       </section>
 

@@ -44,6 +44,12 @@
 
   --grid: linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+
+  /* iOS standalone safe areas. Each view's own top surface paints behind the
+     status bar via `padding-top: var(--safe-top)`; there is deliberately no
+     overlay strip (see the note further down about stacking). */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 [data-theme='light'] {
@@ -78,6 +84,44 @@
 * { box-sizing: border-box; }
 
 html, body, #root { height: 100%; }
+html { background: var(--bg-0); }
+
+@supports (height: 100dvh) {
+  html, body, #root { height: 100dvh; }
+}
+
+/* The status-bar area is painted by each view's own top surface (`.topbar`,
+   `.hosts`, `.login__form-side`) through its `padding-top: var(--safe-top)`.
+   Do NOT reintroduce a `position: fixed` overlay strip here: a fixed box with a
+   z-index would stack above those surfaces and cover their top rows, which on
+   iPhone made the topbar buttons unreachable. Because the strip and the topbar
+   padding both derived from the same `--safe-top`, the buttons also sat exactly
+   one pixel below the strip edge, so a 1px rounding difference in standalone
+   PWA mode swallowed them entirely. */
+
+/* iOS standalone keeps its own sizing rules below. `#root` must stay in normal
+   flow: making it `position: fixed` turns it into a viewport-sized clipping box
+   that truncates the bottom of the shell on current iOS, and it also fights the
+   dynamic viewport units. The safe areas are handled by each surface's own
+   padding instead.
+
+   In standalone mode `100dvh` under-reports the screen by exactly the status-bar
+   inset on a cold launch, while `100vh` is the full physical screen (there is no
+   URL bar to exclude). Only the home-screen app gets that swap, so Safari keeps
+   the dynamic unit that tracks its toolbar. */
+@media (display-mode: standalone) {
+  @supports (height: 100dvh) {
+    html, body, #root { height: 100vh; }
+  }
+}
+
+/* iOS 26 paints a Liquid Glass scroll-edge fade that keeps dimming the page for
+   ~32px below the status bar, with no web opt-out. `--ios-status-fade` is set
+   from JS (see lib/ios-standalone.ts) and stays 0 outside iOS standalone, so
+   Safari, Android and desktop are unaffected. */
+:root {
+  --ios-status-fade: 0px;
+}
 
 body {
   margin: 0;
@@ -257,9 +301,8 @@ a:hover { text-decoration: underline; }
   gap: 12px;
   padding: 10px 18px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg-1) 65%, transparent);
-  backdrop-filter: blur(16px);
-  padding-top: max(10px, env(safe-area-inset-top));
+  background: var(--bg-1);
+  padding-top: max(10px, var(--safe-top));
 }
 
 .topbar__title-block { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
@@ -330,6 +373,50 @@ a:hover { text-decoration: underline; }
 .msg--user .msg__bubble { border-radius: 14px 4px 14px 14px; background: var(--bg-2); border-color: var(--line-strong); }
 .msg__meta { font-family: var(--font-mono); font-size: 10px; color: var(--faint); display: flex; align-items: center; gap: 8px; }
 .msg__failed { font-size: 12px; color: var(--danger); }
+
+/* message attachments */
+.msg__images { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.msg__image {
+  display: block;
+  width: 168px;
+  height: 126px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg-0);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.msg__image img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.msg__image--loading,
+.msg__image--failed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 128px;
+  height: 56px;
+  padding: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: default;
+}
+.msg__files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.msg__file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-1);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.msg__file .truncate { min-width: 0; }
+.msg__file-size { font-family: var(--font-mono); font-size: 10px; color: var(--faint); }
 
 .reasoning { border-left: 2px solid var(--line-strong); padding: 2px 0 2px 10px; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 .reasoning summary { cursor: pointer; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.08em; color: var(--faint); user-select: none; }
@@ -408,6 +495,7 @@ a:hover { text-decoration: underline; }
 /* composer */
 
 .composer-wrap {
+  position: relative;
   padding: 10px clamp(12px, 4vw, 48px) max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg-1) 72%, transparent);
@@ -429,6 +517,90 @@ a:hover { text-decoration: underline; }
   max-height: 40vh;
 }
 .composer textarea::placeholder { color: var(--faint); }
+.composer__attachments { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 10px 0; }
+.composer__thumb { position: relative; width: 62px; height: 62px; }
+.composer__thumb-button {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--bg-1);
+  cursor: zoom-in;
+}
+.composer__thumb-button img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.composer__thumb-remove,
+.composer__file-remove {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--muted);
+  padding: 2px;
+  cursor: pointer;
+}
+.composer__thumb-remove { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; }
+.composer__thumb-remove:hover,
+.composer__file-remove:hover { color: var(--danger); border-color: var(--danger); }
+.composer__file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 260px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-1);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.composer__file-name { min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer__file-size { font-family: var(--font-mono); font-size: 10px; color: var(--faint); }
+.composer__file-remove { width: 16px; height: 16px; }
+.composer__error { margin: 8px 10px 0; font-size: 11.5px; color: var(--danger); }
+.composer__attach { flex: none; width: 30px; height: 30px; }
+.composer__attach:disabled { opacity: 0.45; cursor: default; }
+.composer-wrap--drop .composer { border-color: var(--accent); }
+.composer__drop {
+  position: absolute;
+  inset: 10px clamp(12px, 4vw, 48px) max(12px, env(safe-area-inset-bottom));
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--accent);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  color: var(--accent);
+  font-size: 13px;
+  pointer-events: none;
+}
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 8, 9, 0.82);
+  backdrop-filter: blur(6px);
+}
+.image-lightbox__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(92vw, 1100px);
+  max-height: 88vh;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg-1);
+  box-shadow: var(--shadow-2);
+}
+.image-lightbox__panel img { max-width: 100%; max-height: calc(88vh - 64px); object-fit: contain; border-radius: 8px; background: var(--bg-0); }
+.image-lightbox__bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .composer__bar { display: flex; align-items: center; gap: 6px; padding: 7px 9px 9px; flex-wrap: wrap; }
 .composer__hint { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--faint); display: flex; align-items: center; gap: 5px; }
 .select-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-1); color: var(--text-dim); padding: 4px 8px; font-size: 11.5px; cursor: pointer; max-width: 220px; }
@@ -715,6 +887,44 @@ a:hover { text-decoration: underline; }
 .toast__detail { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
 .toast__body { flex: 1; min-width: 0; }
 
+/* PWA status pill: pending update / offline shell */
+.pwa-banner {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--ios-status-fade, 0px) + 70px);
+  left: 50%;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 560px);
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--bg-2);
+  box-shadow: var(--shadow-2);
+  transform: translateX(-50%);
+  animation: rise 0.2s ease both;
+  font-size: 12px;
+}
+.pwa-banner--offline { border-color: var(--line-strong); padding-right: 14px; color: var(--text-dim); }
+.pwa-banner__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pwa-banner__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  padding: 5px 10px;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pwa-banner__action:hover { background: var(--accent-line); color: var(--accent-ink); }
+.pwa-banner__action--muted { background: transparent; color: var(--muted); }
+.pwa-banner__action--muted:hover { background: var(--bg-3); color: var(--text); }
+
 .palette { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start; padding: min(16vh, 120px) 16px 16px; background: rgba(4, 8, 9, 0.5); backdrop-filter: blur(8px); animation: fade 0.14s ease both; }
 .palette__panel { width: min(620px, 100%); background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow-2); overflow: hidden; animation: pop 0.16s ease both; }
 .palette__input-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -740,6 +950,8 @@ a:hover { text-decoration: underline; }
 .segmented button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 
 .mobile-only { display: none; }
+.explorer__close,
+.explorer__back { display: none; }
 .bottom-nav { display: none; }
 
 /* file browser */
@@ -793,6 +1005,11 @@ a:hover { text-decoration: underline; }
     box-shadow: var(--shadow-2);
     animation: drawer-left 0.2s ease both;
   }
+  .explorer--open .explorer__head { padding-top: calc(max(8px, var(--safe-top)) + var(--ios-status-fade, 0px)); }
+  .explorer__close { display: inline-flex; width: 36px; height: 36px; }
+  .explorer__back { display: inline-flex; }
+  .rail,
+  .explorer { background: var(--bg-1); backdrop-filter: none; }
   @keyframes drawer-left { from { transform: translateX(-18px); opacity: 0.4; } }
 }
 
@@ -827,6 +1044,7 @@ a:hover { text-decoration: underline; }
     backdrop-filter: blur(18px);
     padding-bottom: env(safe-area-inset-bottom);
     z-index: 40;
+    flex: none;
   }
   .bottom-nav__item { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 0 7px; border: 0; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; position: relative; }
   .bottom-nav__item--active { color: var(--accent); }
@@ -834,26 +1052,60 @@ a:hover { text-decoration: underline; }
   .chat { padding: 16px 12px 18px; }
   .msg__body { max-width: 88%; }
   .msg__avatar { width: 26px; height: 26px; border-radius: 8px; }
-  .topbar { padding: 8px 12px; gap: 8px; }
+  .topbar {
+    flex: none;
+    /* `black` status bar already reserves its own space; only inset when the
+       platform actually reports an unsafe top area (Safari / translucent).
+       The bar is the opaque surface behind the status bar, so keep the
+       background solid here — `black-translucent` would let the home screen
+       blur bleed through it again.
+
+       `--ios-status-fade` adds the band iOS 26 keeps dimming below the status
+       bar; it is 0 everywhere except an iOS home-screen launch. */
+    padding: calc(var(--safe-top) + var(--ios-status-fade, 0px)) 12px 8px;
+    gap: 8px;
+    background: var(--bg-1);
+  }
   .pulse { padding: 6px 12px; }
-  .composer-wrap { padding: 8px 10px max(8px, env(safe-area-inset-bottom)); }
+  .composer-wrap { padding: 8px 10px; }
   .composer__hint { display: none; }
-  .hosts { padding: 18px 14px 36px; }
+  .hosts { padding: calc(var(--safe-top) + var(--ios-status-fade, 0px)) 14px 36px; }
   .hosts__hero h1 { font-size: 24px; }
   .hosts__hero-actions { margin-left: 0; width: 100%; }
   .radar-grid { grid-template-columns: 1fr; }
   .overlay--sheet .overlay__panel { border-radius: 18px 18px 0 0; max-height: 88vh; }
   .login { grid-template-columns: 1fr; }
   .login__aside { display: none; }
-  .login__form-side { padding: 22px 18px; min-height: 100%; align-items: start; }
-  .login__card { margin-top: 6vh; }
-  .toasts { right: 12px; left: 12px; width: auto; top: calc(60px + env(safe-area-inset-top)); }
+  .login__form-side {
+    padding: calc(var(--safe-top) + var(--ios-status-fade, 0px)) 18px max(22px, var(--safe-bottom));
+    min-height: 100%;
+    align-items: center;
+    align-content: center;
+  }
+  .login__card { margin-top: 0; }
+  .toasts { right: 12px; left: 12px; width: auto; top: calc(var(--safe-top) + var(--ios-status-fade, 0px) + 60px); }
   .palette { padding: 8vh 12px 12px; }
   .tool-card, .request-card { width: 100%; }
   .chat__inner { gap: 13px; }
   .msg__bubble { font-size: 13.5px; }
+  /* iOS zooms the whole page when a focused form control is smaller than
+     16px. Keep every editable field at 16px on phones instead of disabling
+     pinch zoom. */
+  .input,
+  .composer textarea,
+  .palette__input,
+  input,
+  textarea,
+  select { font-size: 16px; }
 }
 
 @media (min-width: 721px) {
   .mobile-tab-only { display: none !important; }
+}
+
+
+@media (max-width: 720px) {
+  .msg__image { width: 132px; height: 100px; }
+  .composer__file-name { max-width: 110px; }
+  .image-lightbox { padding: 12px; }
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useDeck, useEngine } from '../store'
 import { Button, Chip, IconButton, Spinner, StatusDot } from '../ui/primitives'
-import { IconChevron, IconPin, IconPlus, IconRefresh, IconSearch, IconSessions, IconX } from '../ui/icons'
+import { IconChat, IconChevron, IconPin, IconPlus, IconRefresh, IconSearch, IconSessions, IconX } from '../ui/icons'
 import { relativeTime } from '../lib/engine'
 import type { RemoteSession, WorkspaceView } from '../lib/types'
 
@@ -46,7 +46,7 @@ export function SessionExplorer({ onPick }: { onPick?: () => void }) {
                 back to the conversation without opening a (possibly blank) session. */}
             <IconButton
               label="返回对话"
-              className="mobile-only explorer__close"
+              className="explorer__close"
               onClick={() => { engine.openExplorer(false); engine.setMobileTab('chat') }}
             >
               <IconX size={17} />
@@ -149,6 +149,13 @@ export function SessionExplorer({ onPick }: { onPick?: () => void }) {
           const workspace = state.workspaces[0]
           if (workspace !== undefined) void engine.newSession(workspace.workspaceId)
         }}>新建会话</Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="explorer__back"
+          icon={<IconChat size={13} />}
+          onClick={() => { engine.openExplorer(false); engine.setMobileTab('chat') }}
+        >返回对话</Button>
       </div>
     </aside>
   )
