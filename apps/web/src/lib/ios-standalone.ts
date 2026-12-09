@@ -69,16 +69,34 @@ function syncMeasuredInsets(): void {
  * class is idempotent and the listeners are installed only once.
  */
 export function installIosStandaloneInsets(): void {
-  if (!isIosStandalone()) return
-
   const root = document.documentElement
+  // `navigator.standalone` is not dependable across iOS releases: it can read
+  // false inside a home-screen app, which used to skip this whole module and
+  // silently disable every correction below. Run unconditionally instead, and
+  // only gate the behaviour that is genuinely iOS-standalone specific. The
+  // measurements themselves are harmless elsewhere (env() reports 0 and the
+  // measured height matches the viewport).
   root.classList.add('is-ios-standalone')
 
   // Publish the status-bar band the iOS 26 fade covers. Only meaningful when a
   // status bar actually exists; an inset of 0 means iOS reserves it for us.
+  // The 32px band only exists in a home-screen app; Safari has its own toolbar
+  // chrome instead. Accept either signal, because on iOS each one can be wrong
+  // on its own: `navigator.standalone` sometimes reads false in a real
+  // home-screen app, and `display-mode` sometimes fails to match.
+  const looksStandalone = (): boolean => {
+    if ((navigator as IosNavigator).standalone === true) return true
+    if (window.matchMedia('(display-mode: standalone)').matches) return true
+    if (window.matchMedia('(display-mode: fullscreen)').matches) return true
+    if (window.matchMedia('(display-mode: minimal-ui)').matches) return true
+    return false
+  }
+
   const applyFadeOffset = (): void => {
     const top = measureInset('top')
-    root.style.setProperty('--ios-status-fade', top > 0 ? `${IOS_SCROLL_EDGE_FADE_PX}px` : '0px')
+    const standalone = looksStandalone()
+    root.classList.toggle('is-standalone-view', standalone)
+    root.style.setProperty('--ios-status-fade', standalone && top > 0 ? `${IOS_SCROLL_EDGE_FADE_PX}px` : '0px')
   }
 
   applyFadeOffset()
@@ -99,8 +117,11 @@ export function installIosStandaloneInsets(): void {
   const syncViewportHeight = (): void => {
     const viewport = window.visualViewport
     const height = viewport?.height ?? window.innerHeight
-    // A height far below the window means the on-screen keyboard is up.
-    const keyboardOpen = height > 0 && height < window.innerHeight * 0.75
+    // Compare against the layout viewport, not `window.innerHeight`: on iOS 26
+    // `innerHeight` shrinks together with the visual viewport while typing, so
+    // a ratio test against it never fires and the keyboard branch was dead code.
+    const layoutHeight = document.documentElement.clientHeight
+    const keyboardOpen = height > 0 && layoutHeight > 0 && height < layoutHeight * 0.75
 
     if (height > 0 && !keyboardOpen) {
       // Resting height: the shell fills the screen. Measured rather than using a
@@ -113,7 +134,10 @@ export function installIosStandaloneInsets(): void {
     // focused field; that pan is only reproducible if the document can scroll.
     // Any attempt to re-create it with a transform ends up stacking on top of
     // the system's own pan and throws the shell far off-screen.
-    root.classList.toggle('is-keyboard-open', keyboardOpen)
+    if (keyboardOpen) root.classList.add('is-keyboard-open')
+    else if (!document.activeElement?.matches('input, textarea, select, [contenteditable]')) {
+      root.classList.remove('is-keyboard-open')
+    }
   }
 
   // iOS does not always restore the offset once the keyboard closes, which
@@ -142,6 +166,24 @@ export function installIosStandaloneInsets(): void {
   // keyboard, which is the signal that `offsetTop` moved.
   window.visualViewport?.addEventListener('resize', settle)
   window.visualViewport?.addEventListener('scroll', settle)
-  window.addEventListener('focusin', settle)
-  window.addEventListener('focusout', settle)
+  // Typing state is also tracked from focus itself: the focused field is what
+  // iOS tries to reveal, and this fires before the keyboard has finished
+  // animating, so the document is already scrollable when iOS pans.
+  let focusedField = false
+  window.addEventListener('focusin', event => {
+    const target = event.target as HTMLElement | null
+    focusedField = target !== null && (target.isContentEditable
+      || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+    if (focusedField) root.classList.add('is-keyboard-open')
+    settle()
+  })
+  window.addEventListener('focusout', () => {
+    focusedField = false
+    // Only drop the class once the viewport has actually recovered; on iOS the
+    // keyboard animation outlasts the focus event.
+    window.setTimeout(() => {
+      if (!focusedField) root.classList.remove('is-keyboard-open')
+    }, 120)
+    settle()
+  })
 }
