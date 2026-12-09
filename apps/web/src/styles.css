@@ -97,9 +97,22 @@ body { overscroll-behavior: none; }
 
 /* `--app-height` is set from JS to the measured visual-viewport height on iOS
    home-screen launches (see lib/ios-standalone.ts); everywhere else the dynamic
-   unit tracks the browser toolbar. */
+   unit tracks the browser toolbar.
+
+   `--app-offset-top` compensates for iOS panning the layout viewport up to keep
+   the focused field visible above the keyboard. `visualViewport.offsetTop` is
+   the distance the visible band has moved past the layout origin, so the shell
+   has to move DOWN by the same amount to stay inside it. Because the document
+   cannot scroll (`overflow: hidden`), that pan would otherwise leave the whole
+   shell drawn above the visible area, which the user sees as a blank screen. */
 @supports (height: 100dvh) {
   html, body, #root { height: var(--app-height, 100dvh); }
+  /* While the keyboard pans the viewport, the shell covers exactly the visible
+     band instead of the full screen, so nothing is drawn off-screen. */
+  #root {
+    height: var(--app-height-visible, var(--app-height, 100dvh));
+    transform: translateY(var(--app-offset-top, 0px));
+  }
 }
 
 /* The status-bar area is painted by each view's own top surface (`.topbar`,
@@ -131,6 +144,10 @@ body { overscroll-behavior: none; }
   /* Bottom nav content height; the phone breakpoint sets the real value and
      fixed drawers reserve this so they never cover the nav. */
   --bottom-nav-h: 0px;
+  /* Set by lib/ios-standalone.ts while the on-screen keyboard has panned the
+     layout viewport. Defaults keep every platform on the plain layout. */
+  --app-offset-top: 0px;
+  --app-height-visible: 100dvh;
 }
 
 body {

@@ -89,13 +89,47 @@ export function installIosStandaloneInsets(): void {
   // keyboard, so the exact pixel height wins. Without this the document can end
   // up taller than the screen, and `html { overflow: hidden }` would then clip
   // the bottom nav instead of letting it sit on screen.
+  //
+  // Opening the keyboard changes BOTH `visualViewport.height` and
+  // `visualViewport.offsetTop`: iOS keeps the layout viewport at full height and
+  // pans it to reveal the focused field. With the document `overflow: hidden`
+  // that pan cannot be undone by scrolling, so the shell would be drawn outside
+  // the visible band — which the user sees as a blank screen. While the keyboard
+  // is up, the shell therefore adopts the visible height AND is shifted by the
+  // offset, so it always covers exactly the part of the screen not hidden by the
+  // keyboard.
   const syncViewportHeight = (): void => {
-    const height = window.visualViewport?.height ?? window.innerHeight
-    // Ignore the shrunken viewport while the on-screen keyboard is open: the
-    // shell must not collapse, the keyboard simply covers its lower part.
-    const keyboardOpen = height < 320 || height < window.innerHeight * 0.6
-    if (!keyboardOpen && height > 0) {
-      root.style.setProperty('--app-height', `${Math.round(height)}px`)
+    const viewport = window.visualViewport
+    const height = viewport?.height ?? window.innerHeight
+    const offsetTop = viewport?.offsetTop ?? 0
+    // A height far below the window means the on-screen keyboard is up.
+    const keyboardOpen = height > 0 && height < window.innerHeight * 0.75
+
+    if (height > 0) {
+      // Keep the resting height so the shell can expand back when the keyboard
+      // closes; `100dvh` alone is unreliable in standalone mode.
+      if (!keyboardOpen) {
+        root.style.setProperty('--app-height', `${Math.round(height)}px`)
+        root.style.setProperty('--app-height-visible', `${Math.round(height)}px`)
+      } else {
+        root.style.setProperty('--app-height-visible', `${Math.round(height)}px`)
+      }
+    }
+
+    if (keyboardOpen || offsetTop > 0) {
+      root.style.setProperty('--app-offset-top', `${Math.round(offsetTop)}px`)
+    } else {
+      root.style.removeProperty('--app-offset-top')
+    }
+  }
+
+  // iOS does not always restore the offset once the keyboard closes, which
+  // leaves fixed elements misaligned (WebKit #271829). Re-read it after the
+  // viewport settles instead of trusting a single resize event.
+  const settle = (): void => {
+    syncViewportHeight()
+    for (const delay of [50, 150, 300, 600]) {
+      window.setTimeout(syncViewportHeight, delay)
     }
   }
 
@@ -110,6 +144,11 @@ export function installIosStandaloneInsets(): void {
   requestAnimationFrame(() => requestAnimationFrame(remeasure))
   window.addEventListener('orientationchange', remeasure)
   window.addEventListener('pageshow', remeasure)
-  window.addEventListener('resize', remeasure)
-  window.visualViewport?.addEventListener('resize', remeasure)
+  window.addEventListener('resize', settle)
+  // `scroll` fires on the visual viewport each time iOS pans it for the
+  // keyboard, which is the signal that `offsetTop` moved.
+  window.visualViewport?.addEventListener('resize', settle)
+  window.visualViewport?.addEventListener('scroll', settle)
+  window.addEventListener('focusin', settle)
+  window.addEventListener('focusout', settle)
 }
