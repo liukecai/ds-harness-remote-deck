@@ -141,6 +141,14 @@ export class DeckConnection {
     this.healthTimer = setInterval(() => this.publishDiagnostics(), 4_000)
   }
 
+  /** Bounded encrypted round trip. A locally open socket proves nothing once
+   * the page was frozen (iOS lock screen), so resume must ask the Host. */
+  probe(): Promise<void> {
+    const core = this.core
+    if (core === undefined || this.closed) return Promise.reject(new Error('连接已关闭。'))
+    return core.rpc('harness.transport.describe', {}, undefined, { timeoutMs: 8_000 }).then(() => undefined)
+  }
+
   onClose(handler: (info: { retryable: boolean; reason?: string }) => void): () => void {
     this.closeHandlers.add(handler)
     return () => this.closeHandlers.delete(handler)

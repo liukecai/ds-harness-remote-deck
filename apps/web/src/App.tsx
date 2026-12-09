@@ -21,6 +21,22 @@ export function App() {
   }, [engine])
 
   useEffect(() => {
+    // iOS standalone PWAs fire pagehide/pageshow rather than exposing a reliable
+    // 'frozen' state, so track both the classic and the Page Lifecycle events.
+    const sync = () => engine.setForeground(document.visibilityState === 'visible')
+    const onResume = () => engine.setForeground(true)
+    const onSuspend = () => engine.setForeground(false)
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener('pageshow', onResume)
+    window.addEventListener('pagehide', onSuspend)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('pageshow', onResume)
+      window.removeEventListener('pagehide', onSuspend)
+    }
+  }, [engine])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const meta = event.metaKey || event.ctrlKey
       if (meta && event.key.toLowerCase() === 'k') {

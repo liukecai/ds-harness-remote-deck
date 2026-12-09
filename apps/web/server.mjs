@@ -11,6 +11,8 @@
  *   PORT              listen port (default 8787)
  *   HOST              listen host (default 0.0.0.0)
  *   DECK_UPSTREAM_URL Remote Server origin (default http://127.0.0.1:8080)
+ *   DECK_BASE         same base the SPA was built with (default "/"); use the
+ *                     same value as the build so /deck/sw.js is resolvable
  */
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -21,6 +23,9 @@ import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
+// Deploying under a path prefix (`DECK_BASE=/deck/`) has to be accepted by the
+// edge server too, otherwise every /deck/* request falls back to index.html.
+const DEPLOY_BASE = process.env.DECK_BASE ?? '/'
 const dist = resolve(root, 'dist')
 const indexPath = join(dist, 'index.html')
 const port = Number(process.env.PORT ?? 8787)
@@ -114,6 +119,13 @@ function proxyUpgrade(req, socket, head) {
   })
 }
 
+function stripBase(relative) {
+  if (!DEPLOY_BASE.startsWith('/') || DEPLOY_BASE === '/') return relative
+  const prefix = DEPLOY_BASE.replace(/\/+$/u, '').replace(/^\/+/, '')
+  if (relative === prefix) return ''
+  return relative.startsWith(`${prefix}/`) ? relative.slice(prefix.length + 1) : relative
+}
+
 function fileHeaders(ext) {
   return {
     'Content-Type': MIME[ext] ?? 'application/octet-stream',
@@ -134,7 +146,7 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ status: 'ok', upstream: upstream.origin }))
     return
   }
-  const relative = normalize(decodeURIComponent(path)).replace(/^([/\\])+/, '')
+  const relative = stripBase(normalize(decodeURIComponent(path)).replace(/^([/\\])+/, ''))
   const target = resolve(dist, relative)
   const isInside = target === dist || target.startsWith(dist + '/')
   if (relative !== '' && relative !== 'index.html' && isInside && existsSync(target) && statSync(target).isFile()) {

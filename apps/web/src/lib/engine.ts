@@ -58,6 +58,8 @@ type Listener = () => void
 
 const PIN_KEY = 'deck.pinned.v1'
 const ACTIVE_SESSION_KEY = 'deck.activeSession.v1'
+/** Upper bound for resume-driven reconnection, matching the native clients. */
+const RECONNECT_CAP_MS = 30_000
 
 export class DeckEngine {
   private listeners = new Set<Listener>()
@@ -69,6 +71,10 @@ export class DeckEngine {
   private hostPoll?: ReturnType<typeof setInterval>
   private reconnectTimer?: ReturnType<typeof setTimeout>
   private reconnectAttempts = 0
+  private foreground = true
+  /** An explicit disconnect must never be undone by a pending resume. */
+  private autoReconnect = false
+  private resumeRevision = 0
   private pendingRequests = new Map<string, { sessionId: string; text: string }>()
 
   constructor() {
@@ -259,17 +265,117 @@ export class DeckEngine {
   private startHostPoll(): void {
     if (this.hostPoll !== undefined) return
     this.hostPoll = setInterval(() => {
-      if (this.state.phase === 'ready' || this.state.phase === 'connected') {
+      if (this.foreground && (this.state.phase === 'ready' || this.state.phase === 'connected')) {
         void this.refreshHosts().catch(() => undefined)
       }
     }, 12_000)
   }
 
+  // --------------------------------------------------------------- resume ---
+
+  /** Track page foreground state so suspended timers and stale hosts are handled
+   * on return instead of leaking background polls or trusting a frozen socket. */
+  setForeground(active: boolean): void {
+    const wasForeground = this.foreground
+    this.foreground = active
+    // A new resume pass supersedes any probe still waiting on the old network.
+    this.resumeRevision += 1
+    // Nothing to verify when the user is on an empty host picker.
+    if (active && !wasForeground && this.state.activeHost !== undefined) {
+      void this.resumeAfterBackground(this.resumeRevision)
+    }
+  }
+
+  private async resumeAfterBackground(revision: number): Promise<void> {
+    const host = this.state.activeHost
+    if (host === undefined) return
+    // iOS freezes a PWA when the screen locks. The carrier, socket heartbeat or
+    // authorization lease then lapses without any close event reaching the page.
+    if (this.state.phase !== 'connected' || this.connection === undefined) {
+      if (this.state.fatalError !== undefined) {
+        try {
+          await this.connectHost(host.deviceId)
+        } catch {
+          this.scheduleReconnect()
+        }
+        return
+      }
+      await this.refreshHosts().catch(() => undefined)
+      return
+    }
+    const connection = this.connection
+    const reachable = await this.probePresence()
+    if (revision !== this.resumeRevision || this.connection !== connection) return
+    if (reachable !== true) {
+      this.connection = undefined
+      await connection.close().catch(() => undefined)
+      this.set({ phase: 'ready', connection: undefined, streaming: false })
+      if (reachable === false) {
+        this.notify({ tone: 'warn', title: '主机当前离线', detail: '主机恢复在线后会自动重连。' })
+        this.scheduleReconnect()
+      } else {
+        this.notify({ tone: 'warn', title: '无法确认主机状态', detail: '可以点击主机卡片重新连接。' })
+      }
+      return
+    }
+    try {
+      // A locally open socket proves nothing after a freeze; ask the Host.
+      await connection.probe()
+    } catch {
+      if (this.connection !== connection) return
+      this.connection = undefined
+      await connection.close().catch(() => undefined)
+      this.set({ phase: 'ready', connection: undefined, streaming: false })
+      this.notify({ tone: 'warn', title: '已从后台返回，正在重连', detail: host.name })
+      this.reconnectAttempts = 0
+      this.scheduleReconnect()
+      return
+    }
+    if (this.connection !== connection) return
+    this.reconnectAttempts = 0
+    await this.resyncAfterResume()
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.foreground || !this.autoReconnect || this.reconnectTimer !== undefined) return
+    if (this.state.activeHost === undefined || this.state.session === undefined) return
+    if (this.state.phase === 'connected') return
+    // Full jitter over a bounded window, matching the native clients' recovery.
+    const delay = Math.floor(Math.random() * Math.min(RECONNECT_CAP_MS, 2_000 * 2 ** this.reconnectAttempts))
+    this.reconnectAttempts += 1
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined
+      const host = this.state.activeHost
+      if (host === undefined || !this.foreground) return
+      void this.connectHost(host.deviceId).then(
+        () => undefined,
+        () => this.scheduleReconnect(),
+      )
+    }, delay)
+  }
+
+  private async resyncAfterResume(): Promise<void> {
+    try {
+      await this.loadCatalog()
+      const active = this.state.activeSessionId
+      // A live turn keeps streaming through its subscription; rewriting the
+      // transcript mid-stream would drop deltas, so reconcile it later.
+      if (active === undefined || this.state.streaming || this.state.loadingSession) return
+      await this.openSession(active, true)
+    } catch (error) {
+      this.notify({ tone: 'warn', title: '恢复后台变更失败', detail: errorText(error) })
+    }
+  }
+
   async connectHost(hostId: string): Promise<void> {
     if (this.device === undefined) return
+    if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
     const summary = this.state.hosts.find(host => host.deviceId === hostId)
     if (summary === undefined) throw new Error('主机不在当前列表中。')
     this.set({ phase: 'connecting', fatalError: undefined })
+    this.autoReconnect = true
+    this.reconnectAttempts = 0
     try {
       const token = await this.ensureAccessToken()
       const detail = await hostDetail(token, hostId)
@@ -318,6 +424,8 @@ export class DeckEngine {
   async disconnect(): Promise<void> {
     if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = undefined
+    this.autoReconnect = false
+    this.resumeRevision += 1
     const connection = this.connection
     this.connection = undefined
     if (connection !== undefined) await connection.close().catch(() => undefined)
