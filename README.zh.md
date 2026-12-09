@@ -303,6 +303,8 @@ DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
 
 `apps/web/server.mjs` 提供同源静态托管与 `/api`、`/ws` 反向代理，可直接配合 Caddy、Cloudflare Tunnel 或 Tailscale Funnel 暴露为公网 HTTPS 控制台。`apps/web/demo/host.mjs` 是可选的模拟 Host，用于没有真实 Harness 时验收 UI 与协议。详见 [apps/web/README.md](apps/web/README.md)。
 
+Deck 同时支持安装为 PWA：HTTPS 下可添加到手机主屏幕，以独立窗口启动，并在离线时重新打开已缓存的控制台外壳。Service Worker 只缓存静态构建产物，API 请求、WebSocket、凭据与消息内容不会进入 Cache Storage。安装方式、离线与更新行为见 [apps/web/README.md](apps/web/README.md)。
+
 > 上游仓库把「Remote Web 会话 UI」划归独立仓库维护；Deck 仅作为本 fork 的浏览器端控制界面，不改变 `packages/**` 与 `apps/server` 的线上契约。
 
 ## 友情链接

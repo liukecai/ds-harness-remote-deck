@@ -296,6 +296,8 @@ DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
 
 `apps/web/server.mjs` はビルド済み SPA を配信し、`/api` と `/ws` を同一オリジンでリバースプロキシするため、Caddy、Cloudflare Tunnel、Tailscale Funnel の背後で公開 HTTPS コンソールとして利用できます。`apps/web/demo/host.mjs` は実際の Harness なしで UI とプロトコルを検証するためのオプションのスクリプト Host です。詳細は [apps/web/README.md](apps/web/README.md) を参照してください。
 
+Deck は PWA としてもインストールできます。HTTPS ではスマートフォンのホーム画面に追加し、スタンドアロンウィンドウで起動して、オフライン時にはキャッシュ済みのアプリシェルを開けます。Service Worker がキャッシュするのは静的ビルド成果物のみで、API リクエスト、WebSocket、認証情報、メッセージ内容は Cache Storage に保存されません。導入手順、オフライン動作、更新動作は [apps/web/README.md](apps/web/README.md) に記載しています。
+
 > アップストリームは Remote Web セッション UI を別リポジトリで管理しています。Deck はこの fork のブラウザ向けコントロール面のみであり、`packages/**` と `apps/server` のワイヤコントラクトは変更しません。
 
 ## 関連リンク

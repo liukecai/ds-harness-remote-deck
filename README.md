@@ -298,6 +298,8 @@ DECK_UPSTREAM_URL=http://127.0.0.1:8080 PORT=8787 node apps/web/server.mjs
 
 `apps/web/server.mjs` serves the built SPA and reverse-proxies `/api` and `/ws` on the same origin, so the console can be exposed as public HTTPS behind Caddy, Cloudflare Tunnel, or Tailscale Funnel. `apps/web/demo/host.mjs` is an optional scripted Host for validating the UI and protocol without a real Harness. See [apps/web/README.md](apps/web/README.md).
 
+Deck is also installable as a PWA on HTTPS: add it to the phone home screen, launch it in a standalone window, and reopen the cached app shell offline. The service worker only caches static build assets — API requests, WebSocket traffic, credentials and message content never enter Cache Storage. Installation, offline launch and the iOS "Add to Home Screen" flow are documented in [apps/web/README.md](apps/web/README.md).
+
 > Upstream keeps the Remote Web session UI in a separate repository; Deck is only this fork's browser control surface and does not change the wire contract of `packages/**` or `apps/server`.
 
 ## Links
