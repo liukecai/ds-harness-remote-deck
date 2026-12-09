@@ -92,35 +92,28 @@ export function installIosStandaloneInsets(): void {
   //
   // Opening the keyboard changes BOTH `visualViewport.height` and
   // `visualViewport.offsetTop`: iOS keeps the layout viewport at full height and
-  // pans it to reveal the focused field. With the document `overflow: hidden`
-  // that pan cannot be undone by scrolling, so the shell would be drawn outside
-  // the visible band — which the user sees as a blank screen. While the keyboard
-  // is up, the shell therefore adopts the visible height AND is shifted by the
-  // offset, so it always covers exactly the part of the screen not hidden by the
-  // keyboard.
+  // pans it to reveal the focused field. The document is `overflow: hidden` at
+  // rest (that is what stops the whole page scrolling), which also blocks that
+  // pan, so the shell gets drawn outside the visible band and the user sees a
+  // blank screen. See `.is-keyboard-open` in styles.css for the exception.
   const syncViewportHeight = (): void => {
     const viewport = window.visualViewport
     const height = viewport?.height ?? window.innerHeight
-    const offsetTop = viewport?.offsetTop ?? 0
     // A height far below the window means the on-screen keyboard is up.
     const keyboardOpen = height > 0 && height < window.innerHeight * 0.75
 
-    if (height > 0) {
-      // Keep the resting height so the shell can expand back when the keyboard
-      // closes; `100dvh` alone is unreliable in standalone mode.
-      if (!keyboardOpen) {
-        root.style.setProperty('--app-height', `${Math.round(height)}px`)
-        root.style.setProperty('--app-height-visible', `${Math.round(height)}px`)
-      } else {
-        root.style.setProperty('--app-height-visible', `${Math.round(height)}px`)
-      }
+    if (height > 0 && !keyboardOpen) {
+      // Resting height: the shell fills the screen. Measured rather than using a
+      // viewport unit because `100dvh` under-reports in standalone mode.
+      root.style.setProperty('--app-height', `${Math.round(height)}px`)
     }
 
-    if (keyboardOpen || offsetTop > 0) {
-      root.style.setProperty('--app-offset-top', `${Math.round(offsetTop)}px`)
-    } else {
-      root.style.removeProperty('--app-offset-top')
-    }
+    // Hand control of the layout viewport back to iOS for the duration of
+    // typing. With the keyboard up, iOS pans the layout viewport to reveal the
+    // focused field; that pan is only reproducible if the document can scroll.
+    // Any attempt to re-create it with a transform ends up stacking on top of
+    // the system's own pan and throws the shell far off-screen.
+    root.classList.toggle('is-keyboard-open', keyboardOpen)
   }
 
   // iOS does not always restore the offset once the keyboard closes, which
