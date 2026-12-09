@@ -583,7 +583,9 @@ a:hover { text-decoration: underline; }
   z-index: 60;
   display: grid;
   place-items: center;
-  padding: 24px;
+  /* Full-screen lightbox: keep its content inside the safe areas so the close
+     affordance never lands under the status bar or home indicator. */
+  padding: calc(24px + var(--safe-top) + var(--ios-status-fade, 0px)) 24px calc(24px + var(--safe-bottom));
   background: rgba(4, 8, 9, 0.82);
   backdrop-filter: blur(6px);
 }
@@ -846,7 +848,7 @@ a:hover { text-decoration: underline; }
 
 .overlay { position: fixed; inset: 0; z-index: 60; display: flex; background: rgba(4, 8, 9, 0.55); backdrop-filter: blur(6px); animation: fade 0.16s ease both; }
 .overlay--sheet { align-items: flex-end; justify-content: center; }
-.overlay--center { align-items: center; justify-content: center; padding: 18px; }
+.overlay--center { align-items: center; justify-content: center; padding: calc(18px + var(--safe-top) + var(--ios-status-fade, 0px)) 18px calc(18px + var(--safe-bottom)); }
 .overlay__panel {
   width: min(560px, 100%);
   max-height: 86vh;
@@ -925,7 +927,7 @@ a:hover { text-decoration: underline; }
 .pwa-banner__action--muted { background: transparent; color: var(--muted); }
 .pwa-banner__action--muted:hover { background: var(--bg-3); color: var(--text); }
 
-.palette { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start; padding: min(16vh, 120px) 16px 16px; background: rgba(4, 8, 9, 0.5); backdrop-filter: blur(8px); animation: fade 0.14s ease both; }
+.palette { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: center; align-items: flex-start; padding: calc(var(--safe-top) + var(--ios-status-fade, 0px) + min(8vh, 56px)) 16px 16px; background: rgba(4, 8, 9, 0.5); backdrop-filter: blur(8px); animation: fade 0.14s ease both; }
 .palette__panel { width: min(620px, 100%); background: var(--bg-1); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: var(--shadow-2); overflow: hidden; animation: pop 0.16s ease both; }
 .palette__input-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .palette__input-row svg { color: var(--accent); }
@@ -985,7 +987,19 @@ a:hover { text-decoration: underline; }
 @media (max-width: 1180px) {
   :root { --explorer-w: 272px; --inspector-w: 288px; }
   .deck--inspector { grid-template-columns: var(--rail-w) var(--explorer-w) minmax(0, 1fr); }
-  .inspector { position: fixed; z-index: 50; top: 0; right: 0; bottom: 0; width: min(360px, 92vw); box-shadow: var(--shadow-2); animation: drawer 0.2s ease both; }
+  .inspector {
+    position: fixed;
+    z-index: 50;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(360px, 92vw);
+    box-shadow: var(--shadow-2);
+    animation: drawer 0.2s ease both;
+    /* This drawer starts at the physical top edge, so it owns the status-bar
+       area and the iOS 26 fade band like the main surfaces do. */
+    padding-top: calc(16px + var(--safe-top) + var(--ios-status-fade, 0px));
+  }
 }
 
 @keyframes drawer { from { transform: translateX(24px); opacity: 0.5; } }
@@ -1005,7 +1019,11 @@ a:hover { text-decoration: underline; }
     box-shadow: var(--shadow-2);
     animation: drawer-left 0.2s ease both;
   }
-  .explorer--open .explorer__head { padding-top: calc(max(8px, var(--safe-top)) + var(--ios-status-fade, 0px)); }
+  /* The drawer starts at the physical top edge like the console topbar, so it
+     owns the status-bar area and the iOS 26 fade band. */
+  .explorer--open .explorer__head {
+    padding-top: calc(16px + var(--safe-top) + var(--ios-status-fade, 0px));
+  }
   .explorer__close { display: inline-flex; width: 36px; height: 36px; }
   .explorer__back { display: inline-flex; }
   .rail,
@@ -1084,7 +1102,7 @@ a:hover { text-decoration: underline; }
   }
   .login__card { margin-top: 0; }
   .toasts { right: 12px; left: 12px; width: auto; top: calc(var(--safe-top) + var(--ios-status-fade, 0px) + 60px); }
-  .palette { padding: 8vh 12px 12px; }
+  .palette { padding: calc(var(--safe-top) + var(--ios-status-fade, 0px) + 8vh) 12px 12px; }
   .tool-card, .request-card { width: 100%; }
   .chat__inner { gap: 13px; }
   .msg__bubble { font-size: 13.5px; }
@@ -1107,5 +1125,5 @@ a:hover { text-decoration: underline; }
 @media (max-width: 720px) {
   .msg__image { width: 132px; height: 100px; }
   .composer__file-name { max-width: 110px; }
-  .image-lightbox { padding: 12px; }
+  .image-lightbox { padding: calc(12px + var(--safe-top) + var(--ios-status-fade, 0px)) 12px calc(12px + var(--safe-bottom)); }
 }
