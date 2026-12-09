@@ -361,6 +361,23 @@ export class DeckEngine {
     }, delay)
   }
 
+  /**
+   * A prompt accepted by the old channel is never retried on the new one. Drop
+   * its local echo and its streaming flag so the refreshed transcript shows the
+   * Host's truth; returns the sessions that still need a history reload.
+   */
+  private releaseLocalEchoes(): Set<string> {
+    const touched = new Set<string>()
+    for (const request of this.pendingRequests.values()) touched.add(request.sessionId)
+    if (touched.size === 0) return touched
+    for (const sessionId of touched) {
+      this.patchChat(sessionId, items => releasePendingEchoes(items, this.pendingRequests.values(), sessionId))
+    }
+    this.pendingRequests.clear()
+    this.set({ streaming: false })
+    return touched
+  }
+
   private async resyncAfterResume(): Promise<void> {
     try {
       await this.loadCatalog()
@@ -368,7 +385,7 @@ export class DeckEngine {
       // A live turn keeps streaming through its subscription; rewriting the
       // transcript mid-stream would drop deltas, so reconcile it later.
       if (active === undefined || this.state.streaming || this.state.loadingSession) return
-      await this.openSession(active, true)
+      await this.openSession(active, 'history')
     } catch (error) {
       this.notify({ tone: 'warn', title: '恢复后台变更失败', detail: errorText(error) })
     }
@@ -383,6 +400,10 @@ export class DeckEngine {
     this.set({ phase: 'connecting', fatalError: undefined })
     this.autoReconnect = true
     this.reconnectAttempts = 0
+    // A prompt in flight on the previous channel never reaches this one; its
+    // local echo is refreshed from Host history below, but the streaming flag
+    // must not survive or the refreshed transcript keeps showing "generating".
+    const localOnly = this.releaseLocalEchoes()
     try {
       const token = await this.ensureAccessToken()
       const detail = await hostDetail(token, hostId)
@@ -411,7 +432,12 @@ export class DeckEngine {
       const remembered = sessionStorage.getItem(ACTIVE_SESSION_KEY)
       const target = this.state.sessions.find(session => session.sessionId === remembered)
         ?? [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0]
-      if (target !== undefined) await this.openSession(target.sessionId)
+      if (target !== undefined) {
+        // The Host history is authoritative unless a prompt still in flight is
+        // only waiting for its own reply, in which case it keeps streaming.
+        const running = this.state.sessions.find(session => session.sessionId === target.sessionId)?.running === true
+        await this.openSession(target.sessionId, localOnly.size > 0 && running ? 'restore' : 'history')
+      }
       this.notify({ tone: 'success', title: `已连接 ${detail.name}`, detail: '端到端加密通道已建立。' })
     } catch (error) {
       this.connection = undefined
@@ -482,12 +508,17 @@ export class DeckEngine {
   async resync(): Promise<void> {
     if (this.connection === undefined) return
     await this.loadCatalog()
-    if (this.state.activeSessionId !== undefined) await this.openSession(this.state.activeSessionId, true)
+    if (this.state.activeSessionId !== undefined) await this.openSession(this.state.activeSessionId, 'history')
   }
 
   // --------------------------------------------------------------- session ---
 
-  async openSession(sessionId: string, force = false): Promise<void> {
+  /**
+   * `force` skips the cached-transcript shortcut; `'history'` additionally
+   * derives the streaming flag from Host history instead of trusting local
+   * state left over from the previous channel.
+   */
+  async openSession(sessionId: string, force: boolean | 'history' | 'restore' = false): Promise<void> {
     if (this.connection === undefined) return
     if (!force && this.state.activeSessionId === sessionId && this.state.loadingSession === false
       && (this.state.chats[sessionId]?.length ?? 0) > 0) {
@@ -502,11 +533,15 @@ export class DeckEngine {
       const events = page.events as unknown as RawHistoryEntry[]
       const folded = foldHistory(events, sessionId)
       const cached = previous === sessionId ? this.state.chats[sessionId] ?? [] : this.state.chats[sessionId] ?? []
-      const merged = mergePending(cached, folded)
+      const merged = force === 'history'
+        ? mergePending(cached.filter(item => item.kind === 'message' && item.failed !== undefined), folded)
+        : mergePending(cached, folded)
       this.set({
         loadingSession: false,
         chats: { ...this.state.chats, [sessionId]: merged },
-        streaming: this.state.sessions.find(session => session.sessionId === sessionId)?.running ?? false,
+        streaming: force === 'history'
+          ? this.state.sessions.find(session => session.sessionId === sessionId)?.running ?? false
+          : force === 'restore' || this.state.streaming,
       })
       void this.loadModels(sessionId)
     } catch (error) {
@@ -892,6 +927,19 @@ function userEcho(event: RawEvent): { text: string } | undefined {
   const text = content.flatMap(block => typeof block === 'object' && block !== null && (block as Record<string, unknown>).type === 'text'
     && typeof (block as Record<string, unknown>).text === 'string' ? [(block as Record<string, unknown>).text as string] : []).join('\n')
   return { text }
+}
+
+/** Drop local user echoes whose prompt was accepted by a channel that is gone. */
+export function releasePendingEchoes(
+  items: ChatItem[],
+  pending: Iterable<{ sessionId: string; text: string }>,
+  sessionId: string,
+): ChatItem[] {
+  const texts = new Set<string>()
+  for (const request of pending) if (request.sessionId === sessionId) texts.add(request.text)
+  if (texts.size === 0) return items
+  return items.filter(item => !(item.kind === 'message' && item.role === 'user'
+    && item.failed === undefined && texts.has(item.text)))
 }
 
 function mergePending(cached: ChatItem[], folded: ChatItem[]): ChatItem[] {
