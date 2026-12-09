@@ -8,25 +8,25 @@
 dsh.example.com {
     redir /deck /deck/ 308
 
+    # Cache-Control 必须写在 handle_path 的 handler 链里、且在 file_server 之前。
+    # 写在 header 块里会在 rewrite 阶段执行，位置早于 handle_path，最终被
+    # file_server 自己的默认值覆盖（Caddy 2.11 实测）。
+    handle_path /deck/assets/* {
+        root * /config/deck/assets
+        header Cache-Control "public, max-age=31536000, immutable"
+        try_files {path}
+        file_server
+    }
     handle_path /deck/* {
         root * /config/deck
-
-        # 带哈希的静态资源长期缓存；header 在 rewrite 阶段执行，此处 path 仍是
-        # 请求路径，必须先于下面的 no-cache 规则。
-        @deck_hashed path /assets/*
-        header @deck_hashed Cache-Control "public, max-age=31536000, immutable"
-
+        # sw.js、manifest 与 index.html 绝不能被缓存钉住，否则已安装的应用会
+        # 长时间停留在旧构建上。
+        header Cache-Control "no-cache, must-revalidate"
         header {
             X-Content-Type-Options nosniff
             Referrer-Policy no-referrer
             Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
         }
-        # sw.js、manifest 与 index.html 绝不能被 HTTP 缓存钉住，否则已安装的
-        # 应用会长时间停留在旧构建上（服务器返回 no-cache 时，Caddy 的
-        # file_server 会沿用这个值，不再写入 E-tag 缓存头）。
-        @deck_no_cache not path /assets/*
-        header @deck_no_cache Cache-Control "no-cache"
-
         # Go 的 mime 表不一定认识 .webmanifest，显式声明避免按 octet-stream 下发。
         @deck_manifest path /manifest.webmanifest
         header @deck_manifest Content-Type "application/manifest+json"
