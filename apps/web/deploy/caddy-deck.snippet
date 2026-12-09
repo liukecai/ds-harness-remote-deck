@@ -10,14 +10,24 @@ dsh.example.com {
 
     handle_path /deck/* {
         root * /config/deck
+
+        # 带哈希的静态资源长期缓存；header 在 rewrite 阶段执行，此处 path 仍是
+        # 请求路径，必须先于下面的 no-cache 规则。
+        @deck_hashed path /assets/*
+        header @deck_hashed Cache-Control "public, max-age=31536000, immutable"
+
         header {
             X-Content-Type-Options nosniff
             Referrer-Policy no-referrer
-            Cache-Control "no-cache"
             Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
         }
-        # Go's mime table does not always know .webmanifest; declare it so the
-        # manifest is not served as application/octet-stream.
+        # sw.js、manifest 与 index.html 绝不能被 HTTP 缓存钉住，否则已安装的
+        # 应用会长时间停留在旧构建上（服务器返回 no-cache 时，Caddy 的
+        # file_server 会沿用这个值，不再写入 E-tag 缓存头）。
+        @deck_no_cache not path /assets/*
+        header @deck_no_cache Cache-Control "no-cache"
+
+        # Go 的 mime 表不一定认识 .webmanifest，显式声明避免按 octet-stream 下发。
         @deck_manifest path /manifest.webmanifest
         header @deck_manifest Content-Type "application/manifest+json"
         try_files {path} /index.html
