@@ -128,6 +128,9 @@ body { overscroll-behavior: none; }
   --ios-status-fade: 0px;
   /* Fallback only; lib/ios-standalone.ts overwrites it on iOS standalone. */
   --app-height: 100dvh;
+  /* Bottom nav content height; the phone breakpoint sets the real value and
+     fixed drawers reserve this so they never cover the nav. */
+  --bottom-nav-h: 0px;
 }
 
 body {
@@ -999,7 +1002,10 @@ a:hover { text-decoration: underline; }
     z-index: 50;
     top: 0;
     right: 0;
-    bottom: 0;
+    /* Stop above the bottom nav instead of covering it: the drawer used to run
+       to the physical bottom edge, so opening diagnostics hid the four
+       navigation buttons with no way back. */
+    bottom: calc(var(--bottom-nav-h) + var(--safe-bottom));
     width: min(360px, 92vw);
     box-shadow: var(--shadow-2);
     animation: drawer 0.2s ease both;
@@ -1039,7 +1045,9 @@ a:hover { text-decoration: underline; }
 }
 
 @media (max-width: 720px) {
-  :root { --rail-w: 0px; --topbar-h: 56px; }
+  /* Height of the nav bar's content box (excluding its own safe-area padding),
+     shared so fixed drawers can stop above it. */
+  :root { --rail-w: 0px; --topbar-h: 56px; --bottom-nav-h: 56px; }
   .deck { display: flex; flex-direction: column; height: 100%; }
   .rail { display: none; }
   .explorer { display: none; }
@@ -1068,6 +1076,8 @@ a:hover { text-decoration: underline; }
     background: color-mix(in srgb, var(--bg-1) 92%, transparent);
     backdrop-filter: blur(18px);
     padding-bottom: env(safe-area-inset-bottom);
+    height: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom));
+    box-sizing: border-box;
     z-index: 40;
     flex: none;
   }
