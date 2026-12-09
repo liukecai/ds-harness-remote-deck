@@ -83,11 +83,23 @@
 
 * { box-sizing: border-box; }
 
-html, body, #root { height: 100%; }
+/* The shell is a fixed canvas: the document itself must never scroll. Every
+   scrollable region (chat transcript, session list, host grid, drawers) has its
+   own `overflow-y: auto`. Without this the safe-area paddings that each surface
+   adds could push the document one screen taller than the viewport, which shows
+   up on iOS as a whole-page scrollbar and a bottom nav parked off-screen. */
+html, body, #root {
+  height: 100%;
+  overflow: hidden;
+}
 html { background: var(--bg-0); }
+body { overscroll-behavior: none; }
 
+/* `--app-height` is set from JS to the measured visual-viewport height on iOS
+   home-screen launches (see lib/ios-standalone.ts); everywhere else the dynamic
+   unit tracks the browser toolbar. */
 @supports (height: 100dvh) {
-  html, body, #root { height: 100dvh; }
+  html, body, #root { height: var(--app-height, 100dvh); }
 }
 
 /* The status-bar area is painted by each view's own top surface (`.topbar`,
@@ -105,15 +117,8 @@ html { background: var(--bg-0); }
    dynamic viewport units. The safe areas are handled by each surface's own
    padding instead.
 
-   In standalone mode `100dvh` under-reports the screen by exactly the status-bar
-   inset on a cold launch, while `100vh` is the full physical screen (there is no
-   URL bar to exclude). Only the home-screen app gets that swap, so Safari keeps
-   the dynamic unit that tracks its toolbar. */
-@media (display-mode: standalone) {
-  @supports (height: 100dvh) {
-    html, body, #root { height: 100vh; }
-  }
-}
+   The height itself comes from `--app-height` (measured in JS) so it is exact
+   regardless of which viewport unit the current iOS reports correctly. */
 
 /* iOS 26 paints a Liquid Glass scroll-edge fade that keeps dimming the page for
    ~32px below the status bar, with no web opt-out. `--ios-status-fade` is set
@@ -121,6 +126,8 @@ html { background: var(--bg-0); }
    Safari, Android and desktop are unaffected. */
 :root {
   --ios-status-fade: 0px;
+  /* Fallback only; lib/ios-standalone.ts overwrites it on iOS standalone. */
+  --app-height: 100dvh;
 }
 
 body {

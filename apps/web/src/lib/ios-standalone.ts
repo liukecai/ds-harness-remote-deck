@@ -84,14 +84,32 @@ export function installIosStandaloneInsets(): void {
   applyFadeOffset()
   syncMeasuredInsets()
 
+  // Pin the shell to the height the browser actually shows. In standalone mode
+  // neither `100vh` nor `100dvh` is trustworthy across iOS versions and the
+  // keyboard, so the exact pixel height wins. Without this the document can end
+  // up taller than the screen, and `html { overflow: hidden }` would then clip
+  // the bottom nav instead of letting it sit on screen.
+  const syncViewportHeight = (): void => {
+    const height = window.visualViewport?.height ?? window.innerHeight
+    // Ignore the shrunken viewport while the on-screen keyboard is open: the
+    // shell must not collapse, the keyboard simply covers its lower part.
+    const keyboardOpen = height < 320 || height < window.innerHeight * 0.6
+    if (!keyboardOpen && height > 0) {
+      root.style.setProperty('--app-height', `${Math.round(height)}px`)
+    }
+  }
+
   // Cold-start frames report 0; re-measure once layout has settled and on the
   // events iOS uses to recompute the viewport (rotation, resume, foreground).
   const remeasure = (): void => {
     applyFadeOffset()
     syncMeasuredInsets()
+    syncViewportHeight()
   }
+  remeasure()
   requestAnimationFrame(() => requestAnimationFrame(remeasure))
   window.addEventListener('orientationchange', remeasure)
   window.addEventListener('pageshow', remeasure)
+  window.addEventListener('resize', remeasure)
   window.visualViewport?.addEventListener('resize', remeasure)
 }
